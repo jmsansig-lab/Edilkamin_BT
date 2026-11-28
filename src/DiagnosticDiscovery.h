@@ -158,6 +158,41 @@ inline void maintenanceButton(JsonDocument &config) {
   device(config);
   availability(config, nullptr);
 }
+// v3.4.0 stove chrono. State: edilkamin/322707E4/chrono/state (JSON, retained).
+static const char *const ChronoStateTopic = "edilkamin/322707E4/chrono/state";
+static const char *const ChronoAvailabilityTopic = "edilkamin/322707E4/chrono/availability";
+inline void chronoSensor(JsonDocument &config) {
+  config.clear();
+  config["name"] = "Chrono planning";
+  config["unique_id"] = "322707E4_edilkamin_chrono_planning";
+  config["state_topic"] = ChronoStateTopic;
+  // State = T2 hours per week; the whole week is in the attributes.
+  config["value_template"] =
+      "{{ ((value_json.days | join('') | list | select('eq', '2') | list | length) / 2) | round(1) }}";
+  config["json_attributes_topic"] = ChronoStateTopic;
+  config["unit_of_measurement"] = "h";
+  config["icon"] = "mdi:calendar-clock";
+  config["device"]["identifiers"].to<JsonArray>().add("322707E4");
+  availability(config, ChronoAvailabilityTopic);
+}
+inline void chronoNumber(JsonDocument &config, bool t2) {
+  config.clear();
+  config["name"] = t2 ? "Chrono T2" : "Chrono T1";
+  config["unique_id"] = t2 ? "322707E4_edilkamin_chrono_t2" : "322707E4_edilkamin_chrono_t1";
+  config["command_topic"] = t2 ? "edilkamin/322707E4/chrono_t2/set" : "edilkamin/322707E4/chrono_t1/set";
+  config["state_topic"] = ChronoStateTopic;
+  config["value_template"] = t2 ? "{{ value_json.t2 }}" : "{{ value_json.t1 }}";
+  config["min"] = 5;
+  config["max"] = 30;
+  config["step"] = 0.5;
+  config["mode"] = "box";
+  config["unit_of_measurement"] = "°C";
+  config["device_class"] = "temperature";
+  config["retain"] = false;
+  config["icon"] = t2 ? "mdi:thermometer-chevron-up" : "mdi:thermometer-chevron-down";
+  config["device"]["identifiers"].to<JsonArray>().add("322707E4");
+  availability(config, ChronoAvailabilityTopic);
+}
 inline void result(JsonDocument &config) {
   config.clear();
   config["name"] = "Alarm acknowledgment status";

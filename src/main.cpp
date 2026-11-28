@@ -15,6 +15,7 @@
 #include "ScanDiscovery.h"
 #include "AlarmLog.h"
 #include "TechMenu.h"
+#include "Chrono.h"
 #include <LittleFS.h>
 #include <NimBLEDevice.h>
 #include <PubSubClient.h>
@@ -149,6 +150,13 @@ bool techValid[TechMenu::Count] = {};
 char techValues[TechMenu::Count][8] = {};
 unsigned long techUpdated[TechMenu::Count] = {};
 unsigned techNext = 0;
+// v3.4.0 stove chrono: image of T1/T2 + week A, sequential FC06 writer.
+Chrono::Image chronoImage = {};
+unsigned chronoNext = 0;
+Chrono::Writer chronoWriter;
+bool chronoSeen = false;
+bool chronoValid = false;
+unsigned long chronoUpdated = 0;
 uint16_t bleMtu = 23;
 bool operatingStateKnown = false;
 uint8_t operatingState = 0xff;
@@ -373,6 +381,24 @@ void publishTech(unsigned id, const char *value) {
     diagnosticDiscoveryDirty = true;
 }
 
+void invalidateChrono() {
+  chronoValid = false;
+  if (!mqttClient.publish(DiagnosticDiscovery::ChronoAvailabilityTopic, "OFFLINE", true))
+    diagnosticDiscoveryDirty = true;
+}
+
+void publishChrono() {
+  char json[480];
+  if (!Chrono::stateJson(chronoImage, json, sizeof(json))) return;
+  if (!chronoSeen) diagnosticDiscoveryDirty = true;
+  chronoSeen = chronoValid = true;
+  chronoUpdated = millis();
+  const bool sent = mqttClient.publish(DiagnosticDiscovery::ChronoStateTopic, json, true);
+  if (!mqttClient.publish(DiagnosticDiscovery::ChronoAvailabilityTopic, sent ? "ONLINE" : "OFFLINE", true) ||
+      !sent)
+    diagnosticDiscoveryDirty = true;
+}
+
 void refreshDiagnostics() {
   // A second press coalesces with the current pass; it cannot restart a read.
   if (diagnosticNext >= Diagnostics::Count && currentDiagnostic < 0) {
@@ -380,6 +406,7 @@ void refreshDiagnostics() {
     diagnosticLastRefresh = millis();
   }
   if (techNext >= TechMenu::Blocks) techNext = 0;
+  if (chronoNext >= Chrono::Blocks && !chronoWriter.busy()) chronoNext = 0;
   doBtConnect = true;
 }
 
@@ -405,6 +432,12 @@ void decodeDiagnostics(const byte *frame) {
       else
         invalidateTech(i);
     }
+  }
+  const int chronoBlock = Chrono::blockOf(lastBtCommand);
+  if (chronoBlock >= 0 && currentOp == Helper::READ_CHRONO) {
+    if (Chrono::store(chronoImage, static_cast<unsigned>(chronoBlock), frame + 3, frame[2]) &&
+        chronoBlock == static_cast<int>(Chrono::Blocks) - 1 && chronoImage.complete())
+      publishChrono();
   }
   if (reg == AlarmLog::HeaderRegister && count == 1 && frame[2] == 2) {
     uint8_t slot;
@@ -459,6 +492,21 @@ void publishDiagnosticDiscovery() {
     DiagnosticDiscovery::techTopic(topic, sizeof(topic), i, "availability");
     success = mqttClient.publish(topic, techValid[i] ? "ONLINE" : "OFFLINE", true) && success;
   }
+  if (chronoSeen) {
+    DiagnosticDiscovery::chronoSensor(config);
+    payload = ""; serializeJson(config, payload);
+    success = mqttClient.publish("homeassistant/sensor/edilkamin_322707E4_chrono_planning/config",
+                                 payload.c_str(), true) && success;
+    for (unsigned t = 0; t < 2; ++t) {
+      DiagnosticDiscovery::chronoNumber(config, t != 0);
+      payload = ""; serializeJson(config, payload);
+      success = mqttClient.publish(t ? "homeassistant/number/edilkamin_322707E4_chrono_t2/config"
+                                     : "homeassistant/number/edilkamin_322707E4_chrono_t1/config",
+                                   payload.c_str(), true) && success;
+    }
+  }
+  success = mqttClient.publish(DiagnosticDiscovery::ChronoAvailabilityTopic,
+                               chronoValid ? "ONLINE" : "OFFLINE", true) && success;
   DiagnosticDiscovery::maintenanceButton(config);
   payload = ""; serializeJson(config, payload);
   success = mqttClient.publish("homeassistant/button/edilkamin_322707E4_maintenance_reset/config",
@@ -637,7 +685,8 @@ bool queueScanSlot() {
 bool writeQueueHasElements() {
   if (fanRefreshStep < fanRefreshComplete || fans.pending() || controlTransaction.pending() ||
       alarmReset.busy() || diagnosticNext < Diagnostics::Count ||
-      techNext < TechMenu::Blocks || alarmLogPending)
+      techNext < TechMenu::Blocks || alarmLogPending || chronoWriter.busy() ||
+      chronoNext < Chrono::Blocks)
     return true;
   for (uint8_t i = 0; i < btWriteQueueLength; i++) {
     if (btWriteQueue[i].name != Helper::NO_CMD)
@@ -671,6 +720,17 @@ void handleBtFailure() {
   if (block >= 0)
     for (unsigned i = 0; i < TechMenu::Count; ++i)
       if (TechMenu::inBlock(i, static_cast<unsigned>(block))) invalidateTech(i);
+  if (currentOp == Helper::READ_CHRONO) {
+    const int failed = Chrono::blockOf(lastBtCommand);
+    if (failed >= 0) chronoImage.blockValid[failed] = false;
+    invalidateChrono();
+  }
+  if (currentOp == Helper::SET_CHRONO) {
+    // Stop the remaining writes and show what the stove really holds.
+    chronoWriter.cancel();
+    mqttClient.publish("edilkamin/322707E4/chrono_result/state", "ERREUR");
+    chronoNext = 0;
+  }
   currentDiagnostic = -1;
   if (lastBtCommand[1] == 3 && StoveProtocol::word(lastBtCommand + 2) == 0x02e5) {
     operatingStateKnown = false;
@@ -779,6 +839,10 @@ bool writeBtData() {
     }
     selected = true;
   }
+  if (!selected && chronoWriter.take(lastBtCommand)) {
+    currentOp = Helper::SET_CHRONO;
+    selected = true;
+  }
   if (!selected && fans.pending()) {
     selected = fans.beginWrite(lastBtCommand);
     currentOp = Helper::SET_FAN_2; // Both values use the same register/echo.
@@ -809,6 +873,19 @@ bool writeBtData() {
       continue;
     }
     currentOp = Helper::READ_TECH_MENU;
+    selected = true;
+  }
+  while (!selected && chronoNext < Chrono::Blocks && !chronoWriter.busy()) {
+    const unsigned block = chronoNext++;
+    Chrono::request(lastBtCommand, block);
+    if (BleFrame::expectedResponseSize(lastBtCommand) + 3 > bleMtu) {
+      chronoImage.blockValid[block] = false;
+      invalidateChrono();
+      continue;
+    }
+    if (block == 0)
+      for (unsigned b = 0; b < Chrono::Blocks; ++b) chronoImage.blockValid[b] = false;
+    currentOp = Helper::READ_CHRONO;
     selected = true;
   }
   if (!selected && alarmLogPending) {
@@ -939,6 +1016,11 @@ bool processBtResponseData(byte *btData, size_t length = 32) {
       case 6:
         mqttClient.publish("edilkamin/322707E4/fan_mode/state", "Auto");
         break;
+      }
+    } else if (currentOp == Helper::SET_CHRONO) {
+      if (!chronoWriter.busy()) {
+        mqttClient.publish("edilkamin/322707E4/chrono_result/state", "OK");
+        chronoNext = 0; // Read back what the stove now holds.
       }
     } else if (currentOp == Helper::SET_ON_OFF_CHRONO) {
       if (d.payload[5] == 0)
@@ -1190,6 +1272,29 @@ void mqttCallback(String topic, byte *message, unsigned int length) {
       queueBtCommand(Helper::SET_MAINTENANCE_RESET, cmd);
     }
     doBtConnect = true;
+  } else if (topic == "edilkamin/322707E4/chrono_day/set") {
+    // "<day 0-6, Monday first>:<48 digits 1/2, 00:00 first>", week A and B.
+    unsigned day;
+    uint16_t words[Chrono::DayRegisters];
+    if (!Chrono::parseDayCommand(msg.c_str(), msg.length(), day, words) ||
+        !chronoWriter.beginDay(day, words))
+      return;
+    mqttClient.publish("edilkamin/322707E4/chrono_result/state", "ENVOI");
+    doBtConnect = true;
+  } else if (topic == "edilkamin/322707E4/chrono_t1/set" ||
+             topic == "edilkamin/322707E4/chrono_t2/set") {
+    uint16_t tenths;
+    if (!Chrono::parseTemperature(msg.c_str(), msg.length(), tenths) ||
+        !chronoWriter.beginTemperature(topic == "edilkamin/322707E4/chrono_t2/set" ? Chrono::T2
+                                                                                    : Chrono::T1,
+                                       tenths))
+      return;
+    mqttClient.publish("edilkamin/322707E4/chrono_result/state", "ENVOI");
+    doBtConnect = true;
+  } else if (topic == "edilkamin/322707E4/chrono/refresh") {
+    if (msg != "PRESS") return;
+    if (chronoNext >= Chrono::Blocks && !chronoWriter.busy()) chronoNext = 0;
+    doBtConnect = true;
   } else if (topic == "edilkamin/322707E4/alarm_reset/set") {
     if (msg != "PRESS" || controlTransaction.pending() || alarmReset.busy()) return;
     if (alarmReset.begin()) {
@@ -1353,12 +1458,19 @@ void mqttReconnect() {
     mqttClient.subscribe("edilkamin/322707E4/relax/set", true);
     mqttClient.subscribe("edilkamin/322707E4/automatic_mode/set", true);
     mqttClient.subscribe("edilkamin/322707E4/airkare/set", true);
+    // v3.4.0: the chrono switch no longer retains its command; drop any old
+    // retained ON/OFF so a reconnect cannot override the remote.
+    mqttClient.publish("edilkamin/322707E4/chrono_mode/set", "", true);
     mqttClient.subscribe("edilkamin/322707E4/chrono_mode/set", true);
     mqttClient.subscribe("edilkamin/322707E4/standby/set", true);
     mqttClient.subscribe("edilkamin/322707E4/bluetooth/set", true);
     mqttClient.subscribe("edilkamin/322707E4/diagnostics/refresh", 1);
     mqttClient.subscribe("edilkamin/322707E4/alarm_reset/set", 1);
     mqttClient.subscribe("edilkamin/322707E4/maintenance_reset/set", 1);
+    mqttClient.subscribe("edilkamin/322707E4/chrono_day/set", 1);
+    mqttClient.subscribe("edilkamin/322707E4/chrono_t1/set", 1);
+    mqttClient.subscribe("edilkamin/322707E4/chrono_t2/set", 1);
+    mqttClient.subscribe("edilkamin/322707E4/chrono/refresh", 1);
     mqttClient.subscribe("edilkamin/322707E4/pellet_quantity/set", 1);
     mqttClient.subscribe("edilkamin/322707E4/standby_delay/set", 1);
     mqttClient.subscribe(ScanDiscovery::CommandTopic, 1);
@@ -1761,6 +1873,7 @@ void loop() {
   for (unsigned i = 0; i < TechMenu::Count; ++i)
     if (techValid[i] && currentMillis - techUpdated[i] >= sensorMaxAge)
       invalidateTech(i);
+  if (chronoValid && currentMillis - chronoUpdated >= sensorMaxAge) invalidateChrono();
   if (diagnosticNext >= Diagnostics::Count && bleConnected &&
       currentMillis - diagnosticLastRefresh >= 5UL * 60 * 1000)
     refreshDiagnostics();

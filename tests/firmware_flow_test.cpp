@@ -11,6 +11,7 @@
 #include "ScanDiscovery.h"
 #include "AlarmLog.h"
 #include "TechMenu.h"
+#include "Chrono.h"
 #include <assert.h>
 #include <map>
 #include <string>
@@ -74,6 +75,10 @@ static void reset() {
   alarmReset = AlarmReset::Transaction();
   diagnosticNext = Diagnostics::Count;
   techNext = TechMenu::Blocks;
+  chronoNext = Chrono::Blocks;
+  chronoWriter.cancel();
+  chronoImage = Chrono::Image();
+  chronoSeen = chronoValid = false;
   memset(techSeen, 0, sizeof(techSeen));
   memset(techValid, 0, sizeof(techValid));
   currentDiagnostic = -1;
@@ -578,6 +583,10 @@ int main() {
   assert(state("tm_fan3_v5/state") == "100");
   assert(state("tm_emergency_p1/state") == "40" && state("tm_emergency_p4/state") == "44");
   assert(state("tm_emergency_p5/state") == "46");
+  // The same refresh then reads the stove chrono (v3.4.0).
+  assert(writeBtData()); sent({1, 3, 4, 0xcc, 0, 16});
+  assert(writeBtData()); sent({1, 3, 4, 0xdc, 0, 16});
+  assert(writeBtData()); sent({1, 3, 4, 0xec, 0, 12});
   assert(!writeQueueHasElements());
 
   // v3.3.2 maintenance reset: exact payload only, five FC06 writes of 0.
@@ -595,6 +604,75 @@ int main() {
   queueBtCommand(Helper::READ_WARNING_FLAGS, h.readWarningFlags);
   assert(writeBtData()); assert(reply({1, 3, 4, 0, 0, 0, 0x40}));
   assert(state("maintenance_due/state") == "OFF");
+
+  // v3.4.0 stove chrono: three FC03 reads, JSON state, day and T1/T2 writes.
+  reset();
+  for (auto bad : {std::string(), std::string("5"), "7:" + std::string(48, '1'), "5:" + std::string(48, '3')}) {
+    mqtt("chrono_day/set", bad);
+    assert(!writeQueueHasElements());
+  }
+  for (auto bad : {"", "19.3", "40", "abc"}) {
+    mqtt("chrono_t1/set", bad);
+    assert(!writeQueueHasElements());
+  }
+  mqtt("chrono/refresh", "PRESS");
+  assert(writeBtData()); sent({1, 3, 4, 0xcc, 0, 16});
+  {
+    std::vector<byte> frame = {1, 3, 32, 0, 0xbe, 0, 0xd2};
+    for (int i = 0; i < 14; ++i) { frame.push_back(0x55); frame.push_back(0x55); }
+    byte buffer[BleFrame::MaxSize] = {};
+    memcpy(buffer + 20, frame.data(), frame.size());
+    const auto crc = Modbus::crc16(buffer + 20, frame.size());
+    buffer[20 + frame.size()] = crc & 0xff;
+    buffer[21 + frame.size()] = crc >> 8;
+    assert(processBtResponseData(buffer, ((frame.size() + 22) / 16 + 1) * 16));
+    assert(state("chrono/state").empty());
+    assert(writeBtData()); sent({1, 3, 4, 0xdc, 0, 16});
+    frame = {1, 3, 32};
+    for (int i = 0; i < 16; ++i) { frame.push_back(0x55); frame.push_back(0x55); }
+    memset(buffer, 0, sizeof(buffer));
+    memcpy(buffer + 20, frame.data(), frame.size());
+    auto crc2 = Modbus::crc16(buffer + 20, frame.size());
+    buffer[20 + frame.size()] = crc2 & 0xff;
+    buffer[21 + frame.size()] = crc2 >> 8;
+    assert(processBtResponseData(buffer, ((frame.size() + 22) / 16 + 1) * 16));
+    assert(writeBtData()); sent({1, 3, 4, 0xec, 0, 12});
+    frame = {1, 3, 24};
+    for (int i = 0; i < 12; ++i) { frame.push_back(i == 4 ? 0x55 : 0x55); frame.push_back(i == 4 ? 0xa5 : 0x55); }
+    memset(buffer, 0, sizeof(buffer));
+    memcpy(buffer + 20, frame.data(), frame.size());
+    crc2 = Modbus::crc16(buffer + 20, frame.size());
+    buffer[20 + frame.size()] = crc2 & 0xff;
+    buffer[21 + frame.size()] = crc2 >> 8;
+    assert(processBtResponseData(buffer, ((frame.size() + 22) / 16 + 1) * 16));
+  }
+  assert(state("chrono/state").find("{\"t1\":19.0,\"t2\":21.0,") == 0);
+  assert(state("chrono/state").find("\"" + std::string(34, '1') + "22" + std::string(12, '1') + "\",\"" + std::string(48, '1') + "\"]}") !=
+         std::string::npos);
+  assert(state("chrono/availability") == "ONLINE");
+  assert(!writeQueueHasElements());
+  mqtt("chrono_day/set", "0:" + std::string(12, '1') + std::string(4, '2') + std::string(32, '1'));
+  assert(state("chrono_result/state") == "ENVOI");
+  mqtt("chrono_t2/set", "21.5"); // Busy: rejected, never interleaved with a day.
+  for (int n = 0; n < 12; ++n) {
+    const byte r = static_cast<byte>((n < 6 ? 0xce : 0xf8) + n % 6);
+    const byte hi = n % 6 == 1 ? 0xaa : 0x55, lo = n % 6 == 1 ? 0x55 : 0x55;
+    assert(writeBtData()); sent({1, 6, 4, r, hi, lo});
+    assert(reply({1, 6, 4, r, hi, lo}));
+  }
+  assert(state("chrono_result/state") == "OK");
+  assert(writeBtData()); sent({1, 3, 4, 0xcc, 0, 16}); // Read-back starts at once.
+  reset();
+  mqtt("chrono_t2/set", "21.5");
+  assert(writeBtData()); sent({1, 6, 4, 0xcd, 0, 215});
+  assert(reply({1, 6, 4, 0xcd, 0, 215}));
+  assert(state("chrono_result/state") == "OK");
+  reset();
+  mqtt("chrono_day/set", "6:" + std::string(48, '2'));
+  assert(writeBtData()); sent({1, 6, 4, 0xf2, 0xaa, 0xaa});
+  assert(reply({1, 0x86, 2}));
+  assert(state("chrono_result/state") == "ERREUR");
+  assert(!chronoWriter.busy() && chronoNext == 0);
 
   puts("Firmware MQTT / BLE flow tests passed (transport and AES mocked)");
 }

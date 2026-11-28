@@ -179,3 +179,34 @@ avec le modèle du poêle, le réglage modifié (avant → après) et le bloc qu
 
 Somme avant reset : 2 021. Heures totales et allumages inchangés (3 178 h, 1 584).
 À confirmer : ces registres doivent remonter au rythme des heures par puissance.
+
+## Chrono du poêle (décodé le 28/11/2026, v3.4.0)
+
+Vérifié contre les photos de la télécommande The Mind (lundi, mercredi, samedi modifié, test 03:00).
+C'est **le poêle** qui applique le chrono : avec la télécommande sans piles, la consigne est passée
+de 19,0 à 21,0 °C au créneau de 18:30.
+
+| Registre | Contenu | Statut |
+|---|---|---|
+| `0x04CC` | T1 (dixièmes de °C) — 190 = 19,0 °C | ✅ |
+| `0x04CD` | T2 (dixièmes de °C) — 210 = 21,0 °C | ✅ |
+| `0x04CE`–`0x04F7` | Semaine A : 7 jours × 6 registres, lundi d'abord | ✅ |
+| `0x04F8`–`0x0521` | Semaine B : copie exacte de A, réécrite en même temps | ✅ |
+| `0x0522` | Chrono ON/OFF (octet bas) — interrupteur « Chrono » | ✅ |
+| `0x0525` | Consigne : remplacée par T1/T2 par le poêle quand le chrono tourne | ✅ |
+| `0x026B`–`0x0271` | Copie du jour en cours (zone live), remplie à l'activation | 🟡 |
+| `0x0273`, `0x028F`, `0x02F4` | Changent à l'activation du chrono (état live) | 🟡 |
+
+Codage d'un jour : 48 demi-heures de 2 bits (1 = T1, 2 = T2). Dans un jour, chaque registre se lit
+**octet bas d'abord**, et dans chaque octet la **paire de poids faible d'abord** (00:00 = bits 0-1 de
+l'octet bas du premier registre). Exemple : `0x04CE = 0xA555` → T2 de 03:00 à 04:00 le lundi.
+
+Écriture (v3.4.0) : FC06 registre par registre, jour complet dans A puis B, puis relecture complète.
+
+### Horloge du poêle (28/11/2026)
+
+- Le texte de l'écran est recopié en ASCII (mots à octets inversés) dans `0x0273`–`0x027F`
+  (« 21.0 21.0 17:36 »). Il suit les menus de la télécommande : à ne lire que s'il ressemble à HH:MM.
+- L'horloge elle-même n'apparaît dans aucun registre lisible (aucun écart de 3 min après la
+  correction manuelle de 18:37). Commande d'écriture de l'heure : **à trouver**.
+- `0x02CE` : 8 → 0 au moment où « SYNCHRO WEB » est passée sur OFF (candidat, 🟡).

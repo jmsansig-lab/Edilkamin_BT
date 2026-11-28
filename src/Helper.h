@@ -99,7 +99,9 @@ public:
     READ_ALARM_LOG,
     SET_PELLET_QUANTITY,
     READ_TECH_MENU,
-    SET_MAINTENANCE_RESET
+    SET_MAINTENANCE_RESET,
+    READ_CHRONO,
+    SET_CHRONO
   };
 
   struct structDatagram {
@@ -260,12 +262,12 @@ public:
   const char *jsonAutodiscoverCronoMode PROGMEM =
       "{\"name\": \"Chrono\",\"unique_id\": "
       "\"322707E4_edilkamin_chrono_mode\",\"icon\": "
-      "\"mdi:clock-outline\",\"optimistic\": \"true\", \"device\": "
+      "\"mdi:clock-outline\",\"optimistic\": false, \"device\": "
       "{\"identifiers\": [\"322707E4\"] },\"availability\": {\"topic\": "
       "\"edilkamin/322707E4/availability/state\",\"payload_available\": "
       "\"ONLINE\",\"payload_not_available\": \"OFFLINE\"},\"command_topic\": "
       "\"edilkamin/322707E4/chrono_mode/set\",\"state_topic\": "
-      "\"edilkamin/322707E4/chrono_mode/state\", \"retain\": true}";
+      "\"edilkamin/322707E4/chrono_mode/state\", \"retain\": false}";
   const char *jsonAutodiscoverStandbyMode PROGMEM =
       "{\"name\": \"Standby\",\"unique_id\": "
       "\"322707E4_edilkamin_standby\",\"icon\": \"mdi:sleep\",\"optimistic\": "
