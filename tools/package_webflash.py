@@ -96,3 +96,7 @@ if diagnostics_path.exists():
 (web / 'build-info.json').write_text(json.dumps(metadata, indent=2) + '\n')
 print('Packaged', version, metadata['hardware_validation']['status'],
       metadata.get('diagnostics_validation', {}).get('status', 'no matching diagnostics evidence'))
+# v3.4.1: small descriptor read by the ESP32 for updates started from Home Assistant.
+firmware = (web / 'firmware.bin').read_bytes()
+(web / 'ota.json').write_text(json.dumps({'version': version, 'size': len(firmware),
+                                          'sha256': hashlib.sha256(firmware).hexdigest()}) + '\n')

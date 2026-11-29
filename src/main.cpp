@@ -16,6 +16,7 @@
 #include "AlarmLog.h"
 #include "TechMenu.h"
 #include "Chrono.h"
+#include "OtaUpdate.h"
 #include <LittleFS.h>
 #include <NimBLEDevice.h>
 #include <PubSubClient.h>
@@ -150,6 +151,8 @@ bool techValid[TechMenu::Count] = {};
 char techValues[TechMenu::Count][8] = {};
 unsigned long techUpdated[TechMenu::Count] = {};
 unsigned techNext = 0;
+// v3.4.1 firmware update from GitHub, started from the HA update entity.
+bool otaInstallRequested = false;
 // v3.4.0 stove chrono: image of T1/T2 + week A, sequential FC06 writer.
 Chrono::Image chronoImage = {};
 unsigned chronoNext = 0;
@@ -1291,6 +1294,8 @@ void mqttCallback(String topic, byte *message, unsigned int length) {
       return;
     mqttClient.publish("edilkamin/322707E4/chrono_result/state", "ENVOI");
     doBtConnect = true;
+  } else if (topic == "edilkamin/322707E4/ota/set") {
+    if (msg == "INSTALL") otaInstallRequested = true;
   } else if (topic == "edilkamin/322707E4/chrono/refresh") {
     if (msg != "PRESS") return;
     if (chronoNext >= Chrono::Blocks && !chronoWriter.busy()) chronoNext = 0;
@@ -1431,6 +1436,94 @@ void mqttCallback(String topic, byte *message, unsigned int length) {
   }
 }
 
+// MQTT reconnect (helpers below are outside the host-tested section)
+// ---------- v3.4.1 firmware update (HA update entity) ----------
+char otaLatest[16] = "";
+bool otaDiscoveryDirty = true;
+unsigned long otaLastCheck = 0;
+bool otaChecked = false;
+
+void publishOtaState(bool inProgress, int percent = -1) {
+  char json[200];
+  if (OtaVersion::stateJson(json, sizeof(json), EDILKAMIN_VERSION, otaLatest, inProgress, percent))
+    mqttClient.publish("edilkamin/322707E4/ota/state", json, true);
+}
+
+void publishOtaDiscovery() {
+  JsonDocument config;
+  config["name"] = "Firmware";
+  config["unique_id"] = "322707E4_edilkamin_firmware_update";
+  config["device_class"] = "firmware";
+  config["entity_category"] = "config";
+  config["state_topic"] = "edilkamin/322707E4/ota/state";
+  config["command_topic"] = "edilkamin/322707E4/ota/set";
+  config["payload_install"] = "INSTALL";
+  config["title"] = EDILKAMIN_FIRMWARE_NAME;
+  config["release_url"] = "https://github.com/jmsansig-lab/Edilkamin_BT/commits/master";
+  config["device"]["identifiers"].to<JsonArray>().add("322707E4");
+  JsonArray availability = config["availability"].to<JsonArray>();
+  JsonObject bridge = availability.add<JsonObject>();
+  bridge["topic"] = "edilkamin/322707E4/bridge/availability";
+  bridge["payload_available"] = "ONLINE";
+  bridge["payload_not_available"] = "OFFLINE";
+  String payload;
+  serializeJson(config, payload);
+  if (mqttClient.publish("homeassistant/update/edilkamin_322707E4_firmware/config", payload.c_str(), true)) {
+    otaDiscoveryDirty = false;
+    publishOtaState(false);
+  }
+}
+
+void otaCheck() {
+  otaChecked = true;
+  otaLastCheck = millis();
+  OtaUpdate::Info info;
+  String error;
+  if (OtaUpdate::fetchInfo(info, error)) {
+    strlcpy(otaLatest, info.version, sizeof(otaLatest));
+    mqttClient.publish("edilkamin/322707E4/ota/result", ("Dernière version : " + String(info.version)).c_str(), true);
+  } else {
+    mqttClient.publish("edilkamin/322707E4/ota/result", ("Vérification impossible : " + error).c_str(), true);
+  }
+  publishOtaState(false);
+}
+
+void otaProgress(int percent) {
+  publishOtaState(true, percent);
+  mqttClient.loop();
+}
+
+void otaInstall() {
+  otaInstallRequested = false;
+  // Free the BLE link and its memory first; the stove keeps running on its own.
+  doBtConnect = false;
+  if (pClient && pClient->isConnected()) pClient->disconnect();
+  BLEDevice::getScan()->stop();
+  publishOtaState(true, 0);
+  mqttClient.publish("edilkamin/322707E4/ota/result", "Téléchargement…", true);
+  OtaUpdate::Info info;
+  String error;
+  bool ok = OtaUpdate::fetchInfo(info, error);
+  if (ok) {
+    strlcpy(otaLatest, info.version, sizeof(otaLatest));
+    if (OtaVersion::compare(info.version, EDILKAMIN_VERSION) <= 0) {
+      error = "déjà à jour";
+      ok = false;
+    }
+  }
+  if (ok) ok = OtaUpdate::install(info, error, otaProgress);
+  if (ok) {
+    mqttClient.publish("edilkamin/322707E4/ota/result", ("Installé : " + String(info.version) + ", redémarrage").c_str(), true);
+    publishOtaState(true, 100);
+    mqttClient.loop();
+    delay(1500);
+    ESP.restart();
+  }
+  mqttClient.publish("edilkamin/322707E4/ota/result", ("Échec : " + error).c_str(), true);
+  publishOtaState(false);
+  doBtConnect = true;
+}
+
 // MQTT reconnect
 void mqttReconnect() {
   debug(F("Attempting MQTT connection..."));
@@ -1471,6 +1564,8 @@ void mqttReconnect() {
     mqttClient.subscribe("edilkamin/322707E4/chrono_t1/set", 1);
     mqttClient.subscribe("edilkamin/322707E4/chrono_t2/set", 1);
     mqttClient.subscribe("edilkamin/322707E4/chrono/refresh", 1);
+    mqttClient.subscribe("edilkamin/322707E4/ota/set", 1);
+    otaDiscoveryDirty = true;
     mqttClient.subscribe("edilkamin/322707E4/pellet_quantity/set", 1);
     mqttClient.subscribe("edilkamin/322707E4/standby_delay/set", 1);
     mqttClient.subscribe(ScanDiscovery::CommandTopic, 1);
@@ -1892,6 +1987,14 @@ void loop() {
     publishScanDiscovery();
   if (alarmLogDiscoveryDirty && mqttClient.connected())
     publishLastAlarmDiscovery();
+  if (otaDiscoveryDirty && mqttClient.connected())
+    publishOtaDiscovery();
+  // Look for a new version 2 min after boot, then every 6 h.
+  if (mqttClient.connected() && !bleRequestPending &&
+      ((!otaChecked && currentMillis > 120000UL) || (otaChecked && currentMillis - otaLastCheck >= 6UL * 3600 * 1000)))
+    otaCheck();
+  if (otaInstallRequested && mqttClient.connected() && !bleRequestPending)
+    otaInstall();
 
   if (bleDoConnect == true) {
     if (connectToServer()) {
