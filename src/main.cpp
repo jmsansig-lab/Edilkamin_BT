@@ -109,12 +109,15 @@ unsigned long msLastBleConnect = 0;
 unsigned long writeTimestamp = 0;
 unsigned long bleLastConnect = 0;
 unsigned long bleLastSwitchOff = 0;
-const long queryInterval = 2000;
+// v3.4.2: short, dense BLE windows so the stove's remote keeps its link
+// (the stove accepts one BLE client at a time). Each window polls the whole
+// rotation once (~18 reads); commands still connect immediately.
+const long queryInterval = 500;
 const long responseTimeout = 2000;
 const long connectTimeout = 1000 * 30;     // 30 sec
 const long bleConnectTimeout = 1000 * 300; // 5 min
-const long bleOnTime = 1000 * 30;          // 30 sec
-const long bleOffTime = 1000 * 120;        // 2 min
+const long bleOnTime = 1000 * 15;          // 15 sec
+const long bleOffTime = 1000 * 165;        // 2 min 45 -> one window every 3 min
 
 FanControl fans;
 bool fanDiscoveryDirty = true;
