@@ -38,25 +38,35 @@ inline bool notificationSizeValid(size_t size, const uint8_t request[6]) {
          (size == expected || size == 32);
 }
 
-// Requests remain 32-byte plaintext packets for the supported commands.
+// Requests are 32-byte plaintext packets, or 48 bytes for an FC16 write of
+// 2..4 registers (v3.4.6, stove clock). Padding fills the packet with its own
+// length, as for the 32-byte packets the stove already accepts.
 // Preserve the caller's envelope: its fixed header and CBC IV are paired.
-inline bool buildPlaintext(uint8_t out[32], const uint8_t header[20],
-                           const uint8_t *command, size_t commandSize) {
-  if (!out || !header || !command) return false;
+// Returns the packet size, or 0 when the command is not supported.
+constexpr size_t MaxRequestSize = 48;
+inline size_t buildPlaintext(uint8_t out[MaxRequestSize], const uint8_t header[20],
+                             const uint8_t *command, size_t commandSize) {
+  if (!out || !header || !command) return 0;
   const bool shortCommand = commandSize == 6 &&
                             (command[1] == 3 || command[1] == 6);
   const bool singleRegisterWrite = commandSize == 9 && command[1] == 0x10 &&
                                   command[4] == 0 && command[5] == 1 &&
                                   command[6] == 2;
-  if (!shortCommand && !singleRegisterWrite) return false;
+  const bool multiRegisterWrite = commandSize >= 11 && commandSize <= 15 &&
+                                  command[1] == 0x10 && command[4] == 0 &&
+                                  command[5] >= 2 && command[5] <= 4 &&
+                                  command[6] == 2 * command[5] &&
+                                  commandSize == 7u + command[6];
+  if (!shortCommand && !singleRegisterWrite && !multiRegisterWrite) return 0;
+  const size_t packet = 22 + commandSize <= 32 ? 32 : 48;
   memcpy(out, header, 20);
   memcpy(out + 20, command, commandSize);
   const uint16_t crc = Modbus::crc16(command, commandSize);
   out[20 + commandSize] = uint8_t(crc);
   out[21 + commandSize] = uint8_t(crc >> 8);
   const size_t used = 22 + commandSize;
-  memset(out + used, int(32 - used), 32 - used);
-  return true;
+  memset(out + used, int(packet - used), packet - used);
+  return packet;
 }
 
 // Optional strict check of a decrypted complete frame, before stripping pad.

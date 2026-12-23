@@ -61,10 +61,10 @@ unsigned long millis() { return fakeMillis; }
 void hexDebug(byte *, size_t) {}
 // Only encryption/physical transport is mocked; production protocol validation,
 // MQTT callback, queue selection and response processing are compiled below.
-bool Helper::createBtPacket(byte *cmd, size_t len, byte *out) {
+size_t Helper::createBtPacket(byte *cmd, size_t len, byte *out) {
   memset(out, 0, 32);
   memcpy(out, cmd, len);
-  return true;
+  return 32;
 }
 bool Helper::aesDecrypt(const byte *input, byte *output, size_t length) {
   memcpy(output, input, length);

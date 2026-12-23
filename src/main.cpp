@@ -184,8 +184,12 @@ int alarmLogReadIndex = -1;
 int alarmLogRequestedIndex = -1;
 bool alarmLogPending = false;
 bool alarmLogDiscoveryDirty = true;
-static byte lastBtPacket[32];
-static byte lastBtCommand[9];
+static byte lastBtPacket[BleFrame::MaxRequestSize];
+static size_t lastBtPacketSize = 32;
+static byte lastBtCommand[16];
+// v3.4.6: one FC16 frame writing the whole clock 0x0316-0x0319 at once.
+static byte clockFrame[15];
+static bool clockFramePending = false;
 // v3.4.5: per-register outcome of the last clock sync, published retained.
 static char clockResult[64] = "";
 static int lastModbusException = -1;
@@ -704,7 +708,7 @@ bool queueScanSlot() {
 
 bool writeQueueHasElements() {
   if (fanRefreshStep < fanRefreshComplete || fans.pending() || controlTransaction.pending() ||
-      alarmReset.busy() || diagnosticNext < Diagnostics::Count ||
+      alarmReset.busy() || clockFramePending || diagnosticNext < Diagnostics::Count ||
       techNext < TechMenu::Blocks || alarmLogPending || chronoWriter.busy() ||
       chronoNext < Chrono::Blocks)
     return true;
@@ -797,6 +801,13 @@ bool writeBtData() {
   // Finish a confirmed prerequisite before any bootstrap or queued operation.
   bool selected = controlTransaction.take(lastBtCommand);
   if (selected) currentOp = transactionOp;
+  if (!selected && clockFramePending) {
+    clockFramePending = false;
+    memcpy(lastBtCommand, clockFrame, sizeof(clockFrame));
+    lastBtCommandLength = sizeof(clockFrame);
+    currentOp = Helper::SET_CLOCK;
+    selected = true;
+  }
   if (!selected && alarmReset.requestReady()) {
     selected = alarmReset.take(lastBtCommand, lastBtCommandLength);
     if (selected) currentOp = Helper::ACKNOWLEDGE_ALARM;
@@ -933,12 +944,19 @@ bool writeBtData() {
   debug(F(", data:"));
   hexDebug(lastBtCommand, lastBtCommandLength);
   debugln();
-  if (!h.createBtPacket(lastBtCommand, lastBtCommandLength, lastBtPacket)) {
+  lastBtPacketSize = h.createBtPacket(lastBtCommand, lastBtCommandLength, lastBtPacket);
+  if (!lastBtPacketSize || lastBtPacketSize + 3 > bleMtu) {
+    if (currentOp == Helper::SET_CLOCK) {
+      char status[12];
+      snprintf(status, sizeof(status), "MTU%u", static_cast<unsigned>(bleMtu));
+      recordClockWrite(status);
+      currentOp = Helper::NO_CMD;
+    }
     handleBtFailure();
     return false;
   }
   bleRequestPending = true;
-  if (!pRemoteCharacteristicWrite->writeValue(lastBtPacket, 32)) {
+  if (!pRemoteCharacteristicWrite->writeValue(lastBtPacket, lastBtPacketSize)) {
     bleRequestPending = false;
     handleBtFailure();
     pClient->disconnect();
@@ -987,7 +1005,8 @@ bool processBtResponseData(byte *btData, size_t length = 32) {
   memcpy(&d, decrypted, sizeof(d));
   hexDebug(d.payload, 6);
   debugln();
-  if (d.payload[1] == 6 && currentOp == Helper::SET_CLOCK) recordClockWrite("OK");
+  if ((d.payload[1] == 6 || d.payload[1] == 0x10) && currentOp == Helper::SET_CLOCK)
+    recordClockWrite("OK");
   if (d.payload[1] == 6) { // Set Response
     debug(F("Set-Response for cmd:"));
     debug(currentOp);
@@ -1315,7 +1334,10 @@ void mqttCallback(String topic, byte *message, unsigned int length) {
   } else if (topic == "edilkamin/322707E4/stove_clock/set") {
     // v3.4.4: write the ESP's NTP time (Europe/Paris, DST included) into the
     // stove clock 0x0316-0x0319, then re-read it through the diagnostics pass.
-    if (msg != "SYNC") return;
+    // SYNC (v3.4.6): one FC16 frame with the four registers. SYNC06: the
+    // v3.4.4 path, four separate FC06 writes (accepted but not applied).
+    const bool single = msg == "SYNC06";
+    if (msg != "SYNC" && !single) return;
     time_t now = time(nullptr);
     if (now < 1700000000) {
       debugln(F("Clock sync rejected: NTP time not available"));
@@ -1331,6 +1353,23 @@ void mqttCallback(String topic, byte *message, unsigned int length) {
                             local.tm_hour, local.tm_min, local.tm_sec,
                             (local.tm_wday + 6) % 7, words))
       return;
+    clockResult[0] = '\0';
+    if (!single) {
+      clockFrame[0] = 1;
+      clockFrame[1] = 0x10;
+      clockFrame[2] = StoveClock::FirstRegister >> 8;
+      clockFrame[3] = StoveClock::FirstRegister & 0xff;
+      clockFrame[4] = 0;
+      clockFrame[5] = StoveClock::Registers;
+      clockFrame[6] = 2 * StoveClock::Registers;
+      for (uint8_t i = 0; i < StoveClock::Registers; i++) {
+        clockFrame[7 + 2 * i] = words[i] >> 8;
+        clockFrame[8 + 2 * i] = words[i] & 0xff;
+      }
+      clockFramePending = true;
+      refreshDiagnostics();
+      return;
+    }
     uint8_t free = 0;
     for (uint8_t i = 0; i < btWriteQueueLength; i++)
       if (btWriteQueue[i].name == Helper::NO_CMD) ++free;
@@ -1338,7 +1377,6 @@ void mqttCallback(String topic, byte *message, unsigned int length) {
       debugln(F("Clock sync rejected: command queue busy"));
       return;
     }
-    clockResult[0] = '\0';
     for (uint8_t i = 0; i < StoveClock::Registers; i++) {
       const uint16_t reg = StoveClock::FirstRegister + i;
       const byte cmd[6] = {1, 6, static_cast<byte>(reg >> 8), static_cast<byte>(reg),

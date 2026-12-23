@@ -39,14 +39,14 @@ int main() {
   assert(!notificationSizeValid(32, emptyRead));
   assert(!notificationSizeValid(32, nullptr));
 
-  uint8_t header[20], packet[32];
+  uint8_t header[20], packet[48];
   for (unsigned i = 0; i < sizeof(header); ++i) header[i] = uint8_t(i);
   // Metadata request and CRC are the literal consumer APK packet.
   const uint8_t metadataTail[] = {1, 3, 0, 0x12, 0, 8, 0xe4, 9, 4, 4, 4, 4};
   assert(buildPlaintext(packet, header, metadata, sizeof(metadata)));
   assert(memcmp(packet, header, 20) == 0);
   assert(memcmp(packet + 20, metadataTail, sizeof(metadataTail)) == 0);
-  assert(validPadding(packet, sizeof(packet)));
+  assert(validPadding(packet, 32));
   const uint8_t onTail[] = {1, 6, 3, 0x1c, 0, 1, 0x89, 0x88, 4, 4, 4, 4};
   assert(buildPlaintext(packet, header, on, sizeof(on)));
   assert(memcmp(packet + 20, onTail, sizeof(onTail)) == 0);
@@ -54,12 +54,26 @@ int main() {
   assert(buildPlaintext(packet, header, reset, sizeof(reset)));
   assert(memcmp(packet, header, 20) == 0);
   assert(memcmp(packet + 20, resetTail, sizeof(resetTail)) == 0);
-  assert(validPadding(packet, sizeof(packet)));
+  assert(validPadding(packet, 32));
   const uint8_t resetEcho[] = {1, 0x10, 3, 0x1c, 0, 1};
   assert(Modbus::crc16(resetEcho, sizeof(resetEcho)) == 0x4bc0);
 
   // Invalid commands must leave the caller's buffer untouched.
-  uint8_t unchanged[32];
+  // v3.4.6: FC16 clock write, 4 registers -> one 48-byte packet.
+  const uint8_t clock[] = {1, 0x10, 3, 0x16, 0, 4, 8, 0x0C, 0x17, 0x07, 0xEA, 0x39, 0x14, 0x02, 0x22};
+  assert(buildPlaintext(packet, header, clock, sizeof(clock)) == 48);
+  assert(memcmp(packet + 20, clock, sizeof(clock)) == 0);
+  const uint16_t clockCrc = Modbus::crc16(clock, sizeof(clock));
+  assert(packet[35] == uint8_t(clockCrc) && packet[36] == uint8_t(clockCrc >> 8));
+  for (size_t i = 37; i < 48; ++i) assert(packet[i] == 11);
+  assert(validPadding(packet, 48));
+  assert(buildPlaintext(packet, header, reset, sizeof(reset)) == 32);
+  uint8_t badClock[15];
+  memcpy(badClock, clock, sizeof(clock));
+  badClock[6] = 6;
+  assert(!buildPlaintext(packet, header, badClock, sizeof(badClock)));
+  assert(!buildPlaintext(packet, header, clock, 13));
+  uint8_t unchanged[48];
   memcpy(unchanged, packet, sizeof(packet));
   for (size_t size : {size_t(0), size_t(1), size_t(5), size_t(7), size_t(8), size_t(10)})
     assert(!buildPlaintext(packet, header, reset, size));

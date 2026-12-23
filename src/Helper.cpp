@@ -56,13 +56,13 @@ const uint8_t crcLoTable[] PROGMEM = {
     0x44, 0x84, 0x85, 0x45, 0x87, 0x47, 0x46, 0x86, 0x82, 0x42, 0x43, 0x83,
     0x41, 0x81, 0x80, 0x40};
 
-void Helper::aesEncrypt(char *plainText, byte *output) {
+void Helper::aesEncrypt(char *plainText, byte *output, size_t length) {
   byte encryptIv[] = {0xda, 0x1a, 0x55, 0x73, 0x49, 0xf2, 0x5c, 0x64,
                       0x1b, 0x1a, 0x21, 0xd2, 0x6f, 0x5b, 0x21, 0x8a};
   mbedtls_aes_context aes;
   mbedtls_aes_init(&aes);
   mbedtls_aes_setkey_enc(&aes, (const byte *)key, 128);
-  mbedtls_aes_crypt_cbc(&aes, MBEDTLS_AES_ENCRYPT, 32, encryptIv,
+  mbedtls_aes_crypt_cbc(&aes, MBEDTLS_AES_ENCRYPT, length, encryptIv,
                         (const byte *)plainText, output);
   mbedtls_aes_free(&aes);
 }
@@ -130,14 +130,15 @@ void Helper::crc16modbus(byte *msg, size_t len, byte *crcOut) {
   crcOut[1] = crcHi;
 }
 
-bool Helper::createBtPacket(byte *cmd, size_t len, byte *btPacket) {
+size_t Helper::createBtPacket(byte *cmd, size_t len, byte *btPacket) {
   structDatagram d;
   getTimestamp(d.timestamp);
-  byte plain[32];
-  if (!BleFrame::buildPlaintext(plain, reinterpret_cast<const byte *>(&d), cmd, len))
-    return false;
-  aesEncrypt(reinterpret_cast<char *>(plain), btPacket);
-  return true;
+  byte plain[BleFrame::MaxRequestSize];
+  const size_t size =
+      BleFrame::buildPlaintext(plain, reinterpret_cast<const byte *>(&d), cmd, len);
+  if (!size) return 0;
+  aesEncrypt(reinterpret_cast<char *>(plain), btPacket, size);
+  return size;
 }
 
 void Helper::getBtContent(byte *rcvd, size_t len, structDatagram *d) {

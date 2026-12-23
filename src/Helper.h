@@ -320,13 +320,13 @@ public:
       "\"edilkamin/322707E4/automatic_mode/set\",\"state_topic\": "
       "\"edilkamin/322707E4/automatic_mode/state\",\"retain\": true }";
 
-  void aesEncrypt(char *plainText, byte *output);
+  void aesEncrypt(char *plainText, byte *output, size_t length = 32);
   bool aesDecrypt(const byte *cryptedText, byte *output, size_t length = 32);
   void getNtpTime(const char *ntpServer, long gmtOffset_sec);
   void getTimestamp(byte *ts);
   // void hexDebug(byte *data, size_t length, char *returnStr);
   void crc16modbus(byte *msg, size_t len, byte *crcOut);
-  bool createBtPacket(byte *cmd, size_t len, byte *btPacket);
+  size_t createBtPacket(byte *cmd, size_t len, byte *btPacket);
   void getBtContent(byte *rcvd, size_t len, structDatagram *d);
 };
 
