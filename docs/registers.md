@@ -35,7 +35,7 @@ Légende / legend : ✅ confirmé (recoupé avec la télécommande, l'app ou le 
 | `0x02E7` (octet bas) | **Puissance réellement appliquée** (1–5) | ✅ |
 | `0x02E9` | Température ambiante (dixièmes de °C) | ✅ |
 | `0x02FC` | Heure de début du standby | 🟡 |
-| `0x0316`–`0x0319` | Horloge du poêle | ✅ |
+| `0x0316`–`0x0319` | Horloge du poêle (format ci-dessous, « Horloge du poêle ») | ✅ |
 
 ## Commandes
 
@@ -207,6 +207,9 @@ l'octet bas du premier registre). Exemple : `0x04CE = 0xA555` → T2 de 03:00 à
 
 - Le texte de l'écran est recopié en ASCII (mots à octets inversés) dans `0x0273`–`0x027F`
   (« 21.0 21.0 17:36 »). Il suit les menus de la télécommande : à ne lire que s'il ressemble à HH:MM.
-- L'horloge elle-même n'apparaît dans aucun registre lisible (aucun écart de 3 min après la
-  correction manuelle de 18:37). Commande d'écriture de l'heure : **à trouver**.
-- `0x02CE` : 8 → 0 au moment où « SYNCHRO WEB » est passée sur OFF (candidat, 🟡).
+- **Horloge (RTC), confirmée le 23/12/2026** (heure avancée de 10 min à la télécommande, puis
+  relue) : `0x0316` = mois (octet haut) / jour (octet bas), `0x0317` = année, `0x0318` = minutes
+  (octet haut) / heures (octet bas), `0x0319` = jour de la semaine (octet haut, lundi = 0) /
+  secondes (octet bas). Exemple : `0C17 07EA 3914 0222` = mercredi 23/12/2026 20:57:34.
+  Commande d'écriture de l'heure : **à tester** (aucune écriture faite à ce jour).
+- `0x02CE` : 8 → 0 quand « SYNCHRO WEB » passe sur OFF — observé deux fois (28/11 et 23/12/2026) ✅.
