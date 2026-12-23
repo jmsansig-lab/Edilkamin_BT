@@ -211,5 +211,8 @@ l'octet bas du premier registre). Exemple : `0x04CE = 0xA555` → T2 de 03:00 à
   relue) : `0x0316` = mois (octet haut) / jour (octet bas), `0x0317` = année, `0x0318` = minutes
   (octet haut) / heures (octet bas), `0x0319` = jour de la semaine (octet haut, lundi = 0) /
   secondes (octet bas). Exemple : `0C17 07EA 3914 0222` = mercredi 23/12/2026 20:57:34.
-  Commande d'écriture de l'heure : **à tester** (aucune écriture faite à ce jour).
+  **Écriture confirmée le 24/12/2026 (v3.4.7)**, trame relevée dans The Mind 1.3.6 : un seul FC16 de
+  5 registres `0x0316`–`0x031A`, le dernier = `0x0100` (« heure configurée »). Sans ce 5e registre,
+  le poêle acquitte mais garde son heure (testé en 4 × FC06 et en FC16 de 4 registres).
+  Synchro web : l'appli écrit `0x0538` = 0/1 (non testé).
 - `0x02CE` : 8 → 0 quand « SYNCHRO WEB » passe sur OFF — observé deux fois (28/11 et 23/12/2026) ✅.
