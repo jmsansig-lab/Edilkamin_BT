@@ -39,7 +39,7 @@ inline bool notificationSizeValid(size_t size, const uint8_t request[6]) {
 }
 
 // Requests are 32-byte plaintext packets, or 48 bytes for an FC16 write of
-// 2..4 registers (v3.4.6, stove clock). Padding fills the packet with its own
+// 2..5 registers (stove clock). Padding fills the packet with its own
 // length, as for the 32-byte packets the stove already accepts.
 // Preserve the caller's envelope: its fixed header and CBC IV are paired.
 // Returns the packet size, or 0 when the command is not supported.
@@ -52,9 +52,9 @@ inline size_t buildPlaintext(uint8_t out[MaxRequestSize], const uint8_t header[2
   const bool singleRegisterWrite = commandSize == 9 && command[1] == 0x10 &&
                                   command[4] == 0 && command[5] == 1 &&
                                   command[6] == 2;
-  const bool multiRegisterWrite = commandSize >= 11 && commandSize <= 15 &&
+  const bool multiRegisterWrite = commandSize >= 11 && commandSize <= 17 &&
                                   command[1] == 0x10 && command[4] == 0 &&
-                                  command[5] >= 2 && command[5] <= 4 &&
+                                  command[5] >= 2 && command[5] <= 5 &&
                                   command[6] == 2 * command[5] &&
                                   commandSize == 7u + command[6];
   if (!shortCommand && !singleRegisterWrite && !multiRegisterWrite) return 0;

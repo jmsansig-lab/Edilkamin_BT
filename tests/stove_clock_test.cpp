@@ -19,5 +19,10 @@ int main() {
   assert(!StoveClock::encode(2026, 13, 1, 0, 0, 0, 0, w));
   assert(!StoveClock::encode(2026, 1, 1, 24, 0, 0, 0, w));
   assert(!StoveClock::encode(2026, 1, 1, 0, 0, 0, 7, w));
+  assert(StoveClock::encode(2026, 12, 23, 20, 57, 34, 2, w));
+  uint8_t built[StoveClock::FrameSize];
+  StoveClock::buildFrame(w, built);
+  const uint8_t expected[] = {1, 0x10, 3, 0x16, 0, 5, 10, 0x0C, 0x17, 0x07, 0xEA, 0x39, 0x14, 0x02, 0x22, 1, 0};
+  assert(sizeof(expected) == sizeof(built) && !memcmp(expected, built, sizeof(built)));
   puts("Stove clock tests passed");
 }

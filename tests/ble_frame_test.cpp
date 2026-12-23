@@ -68,6 +68,9 @@ int main() {
   for (size_t i = 37; i < 48; ++i) assert(packet[i] == 11);
   assert(validPadding(packet, 48));
   assert(buildPlaintext(packet, header, reset, sizeof(reset)) == 32);
+  const uint8_t clock5[] = {1, 0x10, 3, 0x16, 0, 5, 10, 0x0C, 0x17, 0x07, 0xEA, 0x39, 0x14, 0x02, 0x22, 1, 0};
+  assert(buildPlaintext(packet, header, clock5, sizeof(clock5)) == 48);
+  assert(validPadding(packet, 48));
   uint8_t badClock[15];
   memcpy(badClock, clock, sizeof(clock));
   badClock[6] = 6;

@@ -186,9 +186,9 @@ bool alarmLogPending = false;
 bool alarmLogDiscoveryDirty = true;
 static byte lastBtPacket[BleFrame::MaxRequestSize];
 static size_t lastBtPacketSize = 32;
-static byte lastBtCommand[16];
-// v3.4.6: one FC16 frame writing the whole clock 0x0316-0x0319 at once.
-static byte clockFrame[15];
+static byte lastBtCommand[StoveClock::FrameSize];
+// v3.4.6: one FC16 frame writing 0x0316-0x031A (clock + apply flag) at once.
+static byte clockFrame[StoveClock::FrameSize];
 static bool clockFramePending = false;
 // v3.4.5: per-register outcome of the last clock sync, published retained.
 static char clockResult[64] = "";
@@ -1334,16 +1334,14 @@ void mqttCallback(String topic, byte *message, unsigned int length) {
   } else if (topic == "edilkamin/322707E4/stove_clock/set") {
     // v3.4.4: write the ESP's NTP time (Europe/Paris, DST included) into the
     // stove clock 0x0316-0x0319, then re-read it through the diagnostics pass.
-    // SYNC (v3.4.6): one FC16 frame with the four registers. SYNC06: the
-    // v3.4.4 path, four separate FC06 writes (accepted but not applied).
-    const bool single = msg == "SYNC06";
-    if (msg != "SYNC" && !single) return;
+    // One FC16 frame, exactly as the official app does (see StoveClock.h).
+    if (msg != "SYNC") return;
     time_t now = time(nullptr);
     if (now < 1700000000) {
       debugln(F("Clock sync rejected: NTP time not available"));
       return;
     }
-    now += 2; // the four writes land about 2 s after this point
+    now += 2; // the write lands about 2 s after this point
     setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
     tzset();
     struct tm local;
@@ -1354,35 +1352,8 @@ void mqttCallback(String topic, byte *message, unsigned int length) {
                             (local.tm_wday + 6) % 7, words))
       return;
     clockResult[0] = '\0';
-    if (!single) {
-      clockFrame[0] = 1;
-      clockFrame[1] = 0x10;
-      clockFrame[2] = StoveClock::FirstRegister >> 8;
-      clockFrame[3] = StoveClock::FirstRegister & 0xff;
-      clockFrame[4] = 0;
-      clockFrame[5] = StoveClock::Registers;
-      clockFrame[6] = 2 * StoveClock::Registers;
-      for (uint8_t i = 0; i < StoveClock::Registers; i++) {
-        clockFrame[7 + 2 * i] = words[i] >> 8;
-        clockFrame[8 + 2 * i] = words[i] & 0xff;
-      }
-      clockFramePending = true;
-      refreshDiagnostics();
-      return;
-    }
-    uint8_t free = 0;
-    for (uint8_t i = 0; i < btWriteQueueLength; i++)
-      if (btWriteQueue[i].name == Helper::NO_CMD) ++free;
-    if (free < StoveClock::Registers) {
-      debugln(F("Clock sync rejected: command queue busy"));
-      return;
-    }
-    for (uint8_t i = 0; i < StoveClock::Registers; i++) {
-      const uint16_t reg = StoveClock::FirstRegister + i;
-      const byte cmd[6] = {1, 6, static_cast<byte>(reg >> 8), static_cast<byte>(reg),
-                           static_cast<byte>(words[i] >> 8), static_cast<byte>(words[i])};
-      queueBtCommand(Helper::SET_CLOCK, cmd);
-    }
+    StoveClock::buildFrame(words, clockFrame);
+    clockFramePending = true;
     refreshDiagnostics();
   } else if (topic == "edilkamin/322707E4/chrono_day/set") {
     // "<day 0-6, Monday first>:<48 digits 1/2, 00:00 first>", week A and B.
