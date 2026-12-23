@@ -32,9 +32,11 @@ struct String : std::string {
 struct WiFiClient {};
 struct PubSubClient {
   std::map<std::string, std::string> states;
+  std::map<std::string, bool> retained;
   explicit PubSubClient(WiFiClient &) {}
-  bool publish(const char *topic, const char *value, bool = false) {
+  bool publish(const char *topic, const char *value, bool retain = false) {
     states[topic] = value;
+    retained[topic] = retain;
     return true;
   }
 };
@@ -509,6 +511,34 @@ int main() {
   scanDiscoveryDirty = false;
   mqttCallback(String("homeassistant/status"), reinterpret_cast<byte *>(const_cast<char *>("online")), 6);
   assert(scanDiscoveryDirty);
+  // v3.4.3: the same HA restart reads the setpoint at once, and never writes it.
+  assert(writeBtData());
+  assert(transport.writes.size() == 1);
+  assert(transport.writes.back() == std::vector<byte>(h.readTemperature, h.readTemperature + 6));
+  assert(transport.writes.back()[1] == 3);
+  assert(reply({1, 3, 2, 0, 220}));
+  assert(state("target_temperature/state") == "22.0");
+  assert(!writeQueueHasElements());
+  reset();
+  mqttCallback(String("homeassistant/status"), reinterpret_cast<byte *>(const_cast<char *>("offline")), 7);
+  assert(!writeQueueHasElements());
+  // Climate states are retained so the broker replays them to a restarted HA.
+  {
+    const char *topics[] = {"target_temperature", "temperature", "hvac_mode", "preset_mode", "fan_mode"};
+    mqttClient.retained.clear();
+    queueBtCommand(Helper::READ_TEMPERATURE, h.readTemperature);
+    assert(writeBtData()); assert(reply({1, 3, 2, 0, 200}));
+    queueBtCommand(Helper::READ_MAIN_ENV_TEMP, h.readMainEnvTemp);
+    assert(writeBtData()); assert(reply({1, 3, 2, 0, 201}));
+    queueBtCommand(Helper::READ_FIREPLACE_COMMANDS, h.readFireplaceCommands);
+    assert(writeBtData()); assert(reply({1, 3, 2, 0, 1}));
+    queueBtCommand(Helper::READ_AUTOMATIC, h.readAutomatic);
+    assert(writeBtData()); assert(reply({1, 3, 2, 1, 0}));
+    queueBtCommand(Helper::READ_FAN, h.readFan);
+    assert(writeBtData()); assert(reply({1, 3, 2, 6, 2}));
+    for (auto topic : topics)
+      assert(mqttClient.retained[std::string("edilkamin/322707E4/") + topic + "/state"]);
+  }
   // Climate discovery now reports tenths of a degree.
   {
     JsonDocument cfg;

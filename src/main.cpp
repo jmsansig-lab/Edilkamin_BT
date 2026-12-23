@@ -626,7 +626,8 @@ void clearScanEntities() {
 void publishTemperature(const char *topic, const byte *data) {
   char value[12];
   StoveProtocol::temperature(StoveProtocol::word(data), value, sizeof(value));
-  mqttClient.publish(topic, value);
+  // v3.4.3: retained, so Home Assistant gets it back as soon as it restarts.
+  mqttClient.publish(topic, value, true);
 }
 
 void hexDebug(byte *data, size_t length) {
@@ -970,7 +971,7 @@ bool processBtResponseData(byte *btData, size_t length = 32) {
       publishExtraFanStates();
     } else if (currentOp == Helper::SET_ON_OFF || currentOp == Helper::SET_AIRKARE) {
       mqttClient.publish("edilkamin/322707E4/hvac_mode/state",
-                         (d.payload[5] & 1) ? "heat" : "off");
+                         (d.payload[5] & 1) ? "heat" : "off", true);
       mqttClient.publish("edilkamin/322707E4/airkare/state",
                          (d.payload[4] & 0x04) ? "ON" : "OFF");
     } else if (currentOp == Helper::SET_RELAX_STATUS) {
@@ -985,19 +986,19 @@ bool processBtResponseData(byte *btData, size_t length = 32) {
       currentPowerLevel = d.payload[5];
       switch (d.payload[5]) {
       case 1:
-        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Man. P1");
+        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Man. P1", true);
         break;
       case 2:
-        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Man. P2");
+        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Man. P2", true);
         break;
       case 3:
-        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Man. P3");
+        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Man. P3", true);
         break;
       case 4:
-        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Man. P4");
+        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Man. P4", true);
         break;
       case 5:
-        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Man. P5");
+        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Man. P5", true);
         break;
       }
     } else if (currentOp == Helper::SET_FAN_1) {
@@ -1005,22 +1006,22 @@ bool processBtResponseData(byte *btData, size_t length = 32) {
       currentPowerLevel = d.payload[5];
       switch (d.payload[4]) {
       case 1:
-        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "20%");
+        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "20%", true);
         break;
       case 2:
-        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "40%");
+        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "40%", true);
         break;
       case 3:
-        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "60%");
+        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "60%", true);
         break;
       case 4:
-        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "80%");
+        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "80%", true);
         break;
       case 5:
-        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "100%");
+        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "100%", true);
         break;
       case 6:
-        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "Auto");
+        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "Auto", true);
         break;
       }
     } else if (currentOp == Helper::SET_CHRONO) {
@@ -1045,7 +1046,7 @@ bool processBtResponseData(byte *btData, size_t length = 32) {
       } else if (d.payload[4] == 1) {
         automatic = true;
         mqttClient.publish("edilkamin/322707E4/automatic_mode/state", "ON");
-        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Auto");
+        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Auto", true);
       }
     } else if (currentOp == Helper::SET_WRITE_NEW_TEMP) {
       publishTemperature("edilkamin/322707E4/target_temperature/state", d.payload + 4);
@@ -1088,7 +1089,7 @@ bool processBtResponseData(byte *btData, size_t length = 32) {
       publishScanProgress();
     } else if (currentOp == Helper::READ_FIREPLACE_COMMANDS) {
       mqttClient.publish("edilkamin/322707E4/hvac_mode/state",
-                         (d.payload[4] & 1) ? "heat" : "off");
+                         (d.payload[4] & 1) ? "heat" : "off", true);
       mqttClient.publish("edilkamin/322707E4/airkare/state",
                          (d.payload[3] & 0x04) ? "ON" : "OFF");
     } else if (currentOp == Helper::READ_ALARM) {
@@ -1118,7 +1119,7 @@ bool processBtResponseData(byte *btData, size_t length = 32) {
       if (d.payload[3] == 1) {
         automatic = true;
         mqttClient.publish("edilkamin/322707E4/automatic_mode/state", "ON");
-        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Auto");
+        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Auto", true);
       } else if (d.payload[3] == 0) {
         automatic = false;
         mqttClient.publish("edilkamin/322707E4/automatic_mode/state", "OFF");
@@ -1127,19 +1128,19 @@ bool processBtResponseData(byte *btData, size_t length = 32) {
       currentPowerLevel = d.payload[4];
       switch (d.payload[4]) {
       case 1:
-        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Man. P1");
+        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Man. P1", true);
         break;
       case 2:
-        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Man. P2");
+        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Man. P2", true);
         break;
       case 3:
-        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Man. P3");
+        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Man. P3", true);
         break;
       case 4:
-        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Man. P4");
+        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Man. P4", true);
         break;
       case 5:
-        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Man. P5");
+        mqttClient.publish("edilkamin/322707E4/preset_mode/state", "Man. P5", true);
         break;
       }
     } else if (currentOp == Helper::READ_MAIN_ENV_TEMP) {
@@ -1155,22 +1156,22 @@ bool processBtResponseData(byte *btData, size_t length = 32) {
           currentFan1Level <= 6 && currentPowerLevel <= 5;
       switch (d.payload[3]) {
       case 1:
-        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "20%");
+        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "20%", true);
         break;
       case 2:
-        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "40%");
+        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "40%", true);
         break;
       case 3:
-        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "60%");
+        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "60%", true);
         break;
       case 4:
-        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "80%");
+        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "80%", true);
         break;
       case 5:
-        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "100%");
+        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "100%", true);
         break;
       case 6:
-        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "Auto");
+        mqttClient.publish("edilkamin/322707E4/fan_mode/state", "Auto", true);
         break;
       }
     } else if (currentOp == Helper::READ_RELAX) {
@@ -1239,9 +1240,14 @@ void mqttCallback(String topic, byte *message, unsigned int length) {
   // debugln("");
   byte btCmd[6];
   if (topic == "homeassistant/status") {
-    if (msg == "online")
+    if (msg == "online") {
       fanDiscoveryDirty = sensorDiscoveryDirty = diagnosticDiscoveryDirty =
           scanDiscoveryDirty = alarmLogDiscoveryDirty = true;
+      // v3.4.3: read the setpoint now instead of waiting for the next BLE
+      // window (up to 3 min). Read only: the stove and its chrono own the
+      // setpoint, so nothing is ever written back from here.
+      queueBtCommand(Helper::READ_TEMPERATURE, h.readTemperature);
+    }
   } else if (topic == ScanDiscovery::CommandTopic) {
     scanPersistDirty = true;
     if (msg == "ON") {
