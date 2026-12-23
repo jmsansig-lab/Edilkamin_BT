@@ -171,6 +171,17 @@ inline void clockButton(JsonDocument &config) {
   device(config);
   availability(config, nullptr);
 }
+// v3.4.5: outcome of each clock write, e.g. "0316:OK 0317:OK 0318:EXC02 0319:OK".
+static const char *const ClockResultTopic = "edilkamin/322707E4/stove_clock/result";
+inline void clockResultSensor(JsonDocument &config) {
+  config.clear();
+  config["name"] = "R\u00e9sultat mise \u00e0 l'heure";
+  config["unique_id"] = "322707E4_edilkamin_stove_clock_result";
+  config["state_topic"] = ClockResultTopic;
+  config["icon"] = "mdi:clock-alert-outline";
+  device(config);
+  availability(config, nullptr);
+}
 // v3.4.0 stove chrono. State: edilkamin/322707E4/chrono/state (JSON, retained).
 static const char *const ChronoStateTopic = "edilkamin/322707E4/chrono/state";
 static const char *const ChronoAvailabilityTopic = "edilkamin/322707E4/chrono/availability";

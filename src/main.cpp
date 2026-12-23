@@ -186,6 +186,10 @@ bool alarmLogPending = false;
 bool alarmLogDiscoveryDirty = true;
 static byte lastBtPacket[32];
 static byte lastBtCommand[9];
+// v3.4.5: per-register outcome of the last clock sync, published retained.
+static char clockResult[64] = "";
+static int lastModbusException = -1;
+void recordClockWrite(const char *status);
 static size_t lastBtCommandLength = 6;
 
 struct btWriteMapping {
@@ -522,6 +526,10 @@ void publishDiagnosticDiscovery() {
   payload = ""; serializeJson(config, payload);
   success = mqttClient.publish("homeassistant/button/edilkamin_322707E4_stove_clock_sync/config",
                                payload.c_str(), true) && success;
+  DiagnosticDiscovery::clockResultSensor(config);
+  payload = ""; serializeJson(config, payload);
+  success = mqttClient.publish("homeassistant/sensor/edilkamin_322707E4_stove_clock_result/config",
+                               payload.c_str(), true) && success;
   for (unsigned alarm = 0; alarm < 2; ++alarm) {
     DiagnosticDiscovery::button(config, alarm != 0);
     payload = ""; serializeJson(config, payload);
@@ -709,6 +717,12 @@ bool writeQueueHasElements() {
 
 void handleBtFailure() {
   controlTransaction.cancel();
+  if (currentOp == Helper::SET_CLOCK) {
+    char status[8];
+    if (lastModbusException >= 0) snprintf(status, sizeof(status), "EXC%02X", lastModbusException);
+    else snprintf(status, sizeof(status), "ECHEC");
+    recordClockWrite(status);
+  }
   if (currentOp == Helper::READ_SCAN && currentScanChunk >= 0) {
     // Skip an unreadable chunk for the rest of this boot.
     scanner.markFailed(static_cast<unsigned>(currentScanChunk));
@@ -932,6 +946,12 @@ bool writeBtData() {
   }
   return true;
 }
+void recordClockWrite(const char *status) {
+  const size_t used = strlen(clockResult);
+  snprintf(clockResult + used, sizeof(clockResult) - used, "%s%02X%02X:%s", used ? " " : "",
+           lastBtCommand[2], lastBtCommand[3], status);
+  mqttClient.publish(DiagnosticDiscovery::ClockResultTopic, clockResult, true);
+}
 bool processBtResponseData(byte *btData, size_t length = 32) {
   debug(F("<- BLE frame bytes: "));
   debugln(length);
@@ -950,7 +970,9 @@ bool processBtResponseData(byte *btData, size_t length = 32) {
     bleRequestPending = false;
     debug(F("Modbus exception: "));
     debugln(decrypted[22]);
+    lastModbusException = decrypted[22];
     handleBtFailure();
+    lastModbusException = -1;
     return true;
   }
   bleRequestPending = false;
@@ -965,6 +987,7 @@ bool processBtResponseData(byte *btData, size_t length = 32) {
   memcpy(&d, decrypted, sizeof(d));
   hexDebug(d.payload, 6);
   debugln();
+  if (d.payload[1] == 6 && currentOp == Helper::SET_CLOCK) recordClockWrite("OK");
   if (d.payload[1] == 6) { // Set Response
     debug(F("Set-Response for cmd:"));
     debug(currentOp);
@@ -1315,6 +1338,7 @@ void mqttCallback(String topic, byte *message, unsigned int length) {
       debugln(F("Clock sync rejected: command queue busy"));
       return;
     }
+    clockResult[0] = '\0';
     for (uint8_t i = 0; i < StoveClock::Registers; i++) {
       const uint16_t reg = StoveClock::FirstRegister + i;
       const byte cmd[6] = {1, 6, static_cast<byte>(reg >> 8), static_cast<byte>(reg),
