@@ -158,6 +158,19 @@ inline void maintenanceButton(JsonDocument &config) {
   device(config);
   availability(config, nullptr);
 }
+// v3.4.4: writes the ESP's local time (NTP, Europe/Paris) into the stove clock.
+inline void clockButton(JsonDocument &config) {
+  config.clear();
+  config["name"] = "Mettre le po\u00eale \u00e0 l'heure";
+  config["unique_id"] = "322707E4_edilkamin_stove_clock_sync";
+  config["command_topic"] = "edilkamin/322707E4/stove_clock/set";
+  config["payload_press"] = "SYNC";
+  config["retain"] = false;
+  config["icon"] = "mdi:clock-check-outline";
+  config["entity_category"] = "config";
+  device(config);
+  availability(config, nullptr);
+}
 // v3.4.0 stove chrono. State: edilkamin/322707E4/chrono/state (JSON, retained).
 static const char *const ChronoStateTopic = "edilkamin/322707E4/chrono/state";
 static const char *const ChronoAvailabilityTopic = "edilkamin/322707E4/chrono/availability";

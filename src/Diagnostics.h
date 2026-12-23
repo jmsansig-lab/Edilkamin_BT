@@ -10,7 +10,7 @@
 // Shared-memory byte offsets map to Modbus register = byte offset / 2.
 // See .local/research/service-diagnostics-map.txt for evidence and limits.
 namespace Diagnostics {
-enum Kind { Text, U8High, U8Low, U16, U8LowTenths, SumU16, U16Tenths, PelletLevel };
+enum Kind { Text, U8High, U8Low, U16, U8LowTenths, SumU16, U16Tenths, PelletLevel, ClockTime };
 enum Id {
   MotherboardSerial, MotherboardName, MotherboardBootloader,
   MotherboardBootloaderVersion, MotherboardApplication,
@@ -24,7 +24,7 @@ enum Id {
   WorkingHoursP4, WorkingHoursP5, WorkingHoursTotal, AlarmLogIndex,
   ActualPower, StandbyDelay, FumesTarget, ExtractorSpeedTarget,
   ExtractorSpeed, PelletQuantity, ScrewSpeedTarget, ScrewSpeed,
-  LeonardoTarget, Leonardo, Count
+  LeonardoTarget, Leonardo, StoveClock, Count
 };
 struct Field {
   const char *key;
@@ -101,7 +101,11 @@ static const Field fields[Count] = {
   // Leonardo combustion sensor (dimensionless). Remote INFO "LEONARDO
   // 115(117)ADIM": target 0x02BF, measured 0x02D9 (both confirmed).
   {"leonardo_target", "Leonardo target", 0x02bf, 1, U16, "adim"},
-  {"leonardo", "Leonardo", 0x02d9, 1, U16, "adim"}
+  {"leonardo", "Leonardo", 0x02d9, 1, U16, "adim"},
+  // v3.4.4 stove clock (confirmed 23/12/2026 by moving the remote clock +10 min):
+  // 0x0316 month/day, 0x0317 year, 0x0318 minutes/hours, 0x0319 weekday
+  // (Monday = 0)/seconds, high byte first. Published as "DD/MM/YYYY HH:MM:SS".
+  {"stove_clock", "Heure du po\u00eale", 0x0316, 4, ClockTime, nullptr}
 };
 
 inline void request(uint8_t out[6], unsigned index) {
@@ -139,6 +143,21 @@ inline bool decode(unsigned index, const uint8_t *data, size_t size,
     if (!length || length >= outsize) return false;
     text[length] = '\0';
     memcpy(out, text, length + 1);
+    return true;
+  }
+  if (f.kind == ClockTime) {
+    const unsigned month = data[0], day = data[1];
+    const unsigned year = (static_cast<unsigned>(data[2]) << 8) | data[3];
+    const unsigned minute = data[4], hour = data[5], second = data[7];
+    if (month < 1 || month > 12 || day < 1 || day > 31 || year < 2000 || year > 2099 ||
+        hour > 23 || minute > 59 || second > 59)
+      return false;
+    const int written = snprintf(out, outsize, "%02u/%02u/%04u %02u:%02u:%02u", day, month,
+                                 year, hour, minute, second);
+    if (written < 0 || static_cast<size_t>(written) >= outsize) {
+      out[0] = '\0';
+      return false;
+    }
     return true;
   }
   if (f.kind == PelletLevel) {

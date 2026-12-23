@@ -101,7 +101,8 @@ public:
     READ_TECH_MENU,
     SET_MAINTENANCE_RESET,
     READ_CHRONO,
-    SET_CHRONO
+    SET_CHRONO,
+    SET_CLOCK
   };
 
   struct structDatagram {

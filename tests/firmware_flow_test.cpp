@@ -12,6 +12,7 @@
 #include "AlarmLog.h"
 #include "TechMenu.h"
 #include "Chrono.h"
+#include "StoveClock.h"
 #include <assert.h>
 #include <map>
 #include <string>

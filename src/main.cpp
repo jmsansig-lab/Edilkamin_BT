@@ -16,6 +16,7 @@
 #include "AlarmLog.h"
 #include "TechMenu.h"
 #include "Chrono.h"
+#include "StoveClock.h"
 #include "OtaUpdate.h"
 #include <LittleFS.h>
 #include <NimBLEDevice.h>
@@ -516,6 +517,10 @@ void publishDiagnosticDiscovery() {
   DiagnosticDiscovery::maintenanceButton(config);
   payload = ""; serializeJson(config, payload);
   success = mqttClient.publish("homeassistant/button/edilkamin_322707E4_maintenance_reset/config",
+                               payload.c_str(), true) && success;
+  DiagnosticDiscovery::clockButton(config);
+  payload = ""; serializeJson(config, payload);
+  success = mqttClient.publish("homeassistant/button/edilkamin_322707E4_stove_clock_sync/config",
                                payload.c_str(), true) && success;
   for (unsigned alarm = 0; alarm < 2; ++alarm) {
     DiagnosticDiscovery::button(config, alarm != 0);
@@ -1284,6 +1289,39 @@ void mqttCallback(String topic, byte *message, unsigned int length) {
       queueBtCommand(Helper::SET_MAINTENANCE_RESET, cmd);
     }
     doBtConnect = true;
+  } else if (topic == "edilkamin/322707E4/stove_clock/set") {
+    // v3.4.4: write the ESP's NTP time (Europe/Paris, DST included) into the
+    // stove clock 0x0316-0x0319, then re-read it through the diagnostics pass.
+    if (msg != "SYNC") return;
+    time_t now = time(nullptr);
+    if (now < 1700000000) {
+      debugln(F("Clock sync rejected: NTP time not available"));
+      return;
+    }
+    now += 2; // the four writes land about 2 s after this point
+    setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
+    tzset();
+    struct tm local;
+    localtime_r(&now, &local);
+    uint16_t words[StoveClock::Registers];
+    if (!StoveClock::encode(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday,
+                            local.tm_hour, local.tm_min, local.tm_sec,
+                            (local.tm_wday + 6) % 7, words))
+      return;
+    uint8_t free = 0;
+    for (uint8_t i = 0; i < btWriteQueueLength; i++)
+      if (btWriteQueue[i].name == Helper::NO_CMD) ++free;
+    if (free < StoveClock::Registers) {
+      debugln(F("Clock sync rejected: command queue busy"));
+      return;
+    }
+    for (uint8_t i = 0; i < StoveClock::Registers; i++) {
+      const uint16_t reg = StoveClock::FirstRegister + i;
+      const byte cmd[6] = {1, 6, static_cast<byte>(reg >> 8), static_cast<byte>(reg),
+                           static_cast<byte>(words[i] >> 8), static_cast<byte>(words[i])};
+      queueBtCommand(Helper::SET_CLOCK, cmd);
+    }
+    refreshDiagnostics();
   } else if (topic == "edilkamin/322707E4/chrono_day/set") {
     // "<day 0-6, Monday first>:<48 digits 1/2, 00:00 first>", week A and B.
     unsigned day;
@@ -1569,6 +1607,7 @@ void mqttReconnect() {
     mqttClient.subscribe("edilkamin/322707E4/diagnostics/refresh", 1);
     mqttClient.subscribe("edilkamin/322707E4/alarm_reset/set", 1);
     mqttClient.subscribe("edilkamin/322707E4/maintenance_reset/set", 1);
+    mqttClient.subscribe("edilkamin/322707E4/stove_clock/set", 1);
     mqttClient.subscribe("edilkamin/322707E4/chrono_day/set", 1);
     mqttClient.subscribe("edilkamin/322707E4/chrono_t1/set", 1);
     mqttClient.subscribe("edilkamin/322707E4/chrono_t2/set", 1);
