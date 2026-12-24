@@ -83,6 +83,7 @@ static void reset() {
   chronoWriter.cancel();
   chronoImage = Chrono::Image();
   chronoSeen = chronoValid = false;
+  chronoWritten = chronoRetryPending = chronoRetryUsed = false;
   memset(techSeen, 0, sizeof(techSeen));
   memset(techValid, 0, sizeof(techValid));
   currentDiagnostic = -1;
@@ -756,6 +757,67 @@ int main() {
   assert(reply({1, 0x86, 2}));
   assert(state("chrono_result/state") == "ERREUR");
   assert(!chronoWriter.busy() && chronoNext == 0);
+
+  // v3.4.9: a failed chrono read keeps the last value and is retried once.
+  const auto okBlock = [](unsigned block) {
+    assert(writeBtData());
+    sent({1, 3, 4, (byte)(0xcc + 16 * block), 0, (byte)(block == 2 ? 12 : 16)});
+    std::vector<byte> frame = {1, 3, (byte)(block == 2 ? 24 : 32)};
+    frame.resize(3 + frame[2], 0x55);
+    if (block == 0) { frame[3] = 0; frame[4] = 0xc8; frame[5] = 0; frame[6] = 0xdc; }
+    byte buffer[BleFrame::MaxSize] = {};
+    memcpy(buffer + 20, frame.data(), frame.size());
+    const auto crc = Modbus::crc16(buffer + 20, frame.size());
+    buffer[20 + frame.size()] = crc & 0xff;
+    buffer[21 + frame.size()] = crc >> 8;
+    assert(processBtResponseData(buffer, ((frame.size() + 22) / 16 + 1) * 16));
+  };
+  for (unsigned bad = 0; bad < Chrono::Blocks; ++bad) {
+    reset();
+    bleConnected = true;
+    mqtt("chrono/refresh", "PRESS");
+    for (unsigned b = 0; b < Chrono::Blocks; ++b) okBlock(b);
+    assert(state("chrono/availability") == "ONLINE");
+    const std::string known = state("chrono/state");
+    mqttClient.states.clear();
+    chronoNext = 0;
+    for (unsigned b = 0; b < Chrono::Blocks; ++b) {
+      if (b != bad) { okBlock(b); continue; }
+      assert(writeBtData());
+      handleBtFailure();
+    }
+    // Nothing published: Home Assistant keeps the retained last value.
+    assert(chronoValid && state("chrono/availability").empty() && state("chrono/state").empty());
+    retryChronoRead(); // Same window: too early.
+    assert(!writeQueueHasElements());
+    fakeMillis += chronoRetryDelay;
+    bleConnected = false;
+    retryChronoRead(); // Never opens a connection by itself.
+    assert(!writeQueueHasElements());
+    bleConnected = true;
+    retryChronoRead();
+    if (bad == 1) { // The retry fails too: no second retry.
+      assert(writeBtData());
+      handleBtFailure();
+      okBlock(1); okBlock(2);
+      fakeMillis += chronoRetryDelay;
+      retryChronoRead();
+      assert(!writeQueueHasElements() && chronoValid && state("chrono/state").empty());
+      continue;
+    }
+    for (unsigned b = 0; b < Chrono::Blocks; ++b) okBlock(b);
+    assert(state("chrono/state") == known && state("chrono/availability") == "ONLINE");
+  }
+  // After a write the old value is obsolete: a failed read-back hides it.
+  reset();
+  mqtt("chrono/refresh", "PRESS");
+  for (unsigned b = 0; b < Chrono::Blocks; ++b) okBlock(b);
+  mqtt("chrono_t2/set", "21.5");
+  assert(writeBtData()); sent({1, 6, 4, 0xcd, 0, 215});
+  assert(reply({1, 6, 4, 0xcd, 0, 215}));
+  assert(writeBtData());
+  handleBtFailure();
+  assert(!chronoValid && state("chrono/availability") == "OFFLINE");
 
   puts("Firmware MQTT / BLE flow tests passed (transport and AES mocked)");
 }

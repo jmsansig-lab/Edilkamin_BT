@@ -165,6 +165,12 @@ Chrono::Writer chronoWriter;
 bool chronoSeen = false;
 bool chronoValid = false;
 unsigned long chronoUpdated = 0;
+// v3.4.9: one failed read keeps the last value and is retried once.
+bool chronoWritten = false;     // written since the last complete read
+bool chronoRetryPending = false;
+bool chronoRetryUsed = false;   // at most one retry per refresh
+unsigned long chronoFailedAt = 0;
+const unsigned long chronoRetryDelay = 60UL * 1000; // leaves the failed BLE window
 uint16_t bleMtu = 23;
 bool operatingStateKnown = false;
 uint8_t operatingState = 0xff;
@@ -403,9 +409,31 @@ void invalidateChrono() {
     diagnosticDiscoveryDirty = true;
 }
 
+// A missed read says nothing about the programme: keep showing the last one
+// until sensorMaxAge, unless a write has made it obsolete.
+void failChronoRead(unsigned block) {
+  if (block < Chrono::Blocks) chronoImage.blockValid[block] = false;
+  if (chronoWritten || !chronoValid) invalidateChrono();
+  if (!chronoRetryUsed) {
+    chronoRetryPending = true;
+    chronoFailedAt = millis();
+  }
+}
+
+// Reads the chrono again in a later BLE window. Never opens a connection.
+void retryChronoRead() {
+  if (!chronoRetryPending || !bleConnected || chronoNext < Chrono::Blocks ||
+      chronoWriter.busy() || millis() - chronoFailedAt < chronoRetryDelay)
+    return;
+  chronoRetryPending = false;
+  chronoRetryUsed = true;
+  chronoNext = 0;
+}
+
 void publishChrono() {
   char json[480];
   if (!Chrono::stateJson(chronoImage, json, sizeof(json))) return;
+  chronoWritten = chronoRetryPending = chronoRetryUsed = false;
   if (!chronoSeen) diagnosticDiscoveryDirty = true;
   chronoSeen = chronoValid = true;
   chronoUpdated = millis();
@@ -422,6 +450,7 @@ void refreshDiagnostics() {
     diagnosticLastRefresh = millis();
   }
   if (techNext >= TechMenu::Blocks) techNext = 0;
+  chronoRetryPending = chronoRetryUsed = false;
   if (chronoNext >= Chrono::Blocks && !chronoWriter.busy()) chronoNext = 0;
   doBtConnect = true;
 }
@@ -753,8 +782,7 @@ void handleBtFailure() {
       if (TechMenu::inBlock(i, static_cast<unsigned>(block))) invalidateTech(i);
   if (currentOp == Helper::READ_CHRONO) {
     const int failed = Chrono::blockOf(lastBtCommand);
-    if (failed >= 0) chronoImage.blockValid[failed] = false;
-    invalidateChrono();
+    if (failed >= 0) failChronoRead(static_cast<unsigned>(failed));
   }
   if (currentOp == Helper::SET_CHRONO) {
     // Stop the remaining writes and show what the stove really holds.
@@ -887,6 +915,7 @@ bool writeBtData() {
   }
   if (!selected && chronoWriter.take(lastBtCommand)) {
     currentOp = Helper::SET_CHRONO;
+    chronoWritten = true;
     selected = true;
   }
   if (!selected && fans.pending()) {
@@ -926,8 +955,7 @@ bool writeBtData() {
     const unsigned block = chronoNext++;
     Chrono::request(lastBtCommand, block);
     if (BleFrame::expectedResponseSize(lastBtCommand) + 3 > bleMtu) {
-      chronoImage.blockValid[block] = false;
-      invalidateChrono();
+      failChronoRead(block);
       continue;
     }
     if (block == 0)
@@ -2091,6 +2119,7 @@ void loop() {
     if (techValid[i] && currentMillis - techUpdated[i] >= sensorMaxAge)
       invalidateTech(i);
   if (chronoValid && currentMillis - chronoUpdated >= sensorMaxAge) invalidateChrono();
+  retryChronoRead();
   if (diagnosticNext >= Diagnostics::Count && bleConnected &&
       currentMillis - diagnosticLastRefresh >= 5UL * 60 * 1000)
     refreshDiagnostics();
