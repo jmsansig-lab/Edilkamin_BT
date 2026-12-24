@@ -216,3 +216,21 @@ l'octet bas du premier registre). Exemple : `0x04CE = 0xA555` → T2 de 03:00 à
   le poêle acquitte mais garde son heure (testé en 4 × FC06 et en FC16 de 4 registres).
   Synchro web : l'appli écrit `0x0538` = 0/1 (non testé).
 - `0x02CE` : 8 → 0 quand « SYNCHRO WEB » passe sur OFF — observé deux fois (28/11 et 23/12/2026) ✅.
+
+## Température ambiante et télécommande (relevé dans Edilkamin Service 2.4.260529, non testé en écriture)
+
+Noms issus des informations de débogage de l'appli (registre = décalage en octets / 2).
+
+| Registre | Contenu | Remarque |
+|---|---|---|
+| `0x0267` | batterie télécommande, V ×10 | |
+| `0x0268` | température « PC », °C ×10 | jamais utilisé par l'appli ; rôle réel inconnu |
+| `0x0269` | température lue par la télécommande, °C ×10 | |
+| `0x028E` | intervalle d'envoi radio de la température, min | |
+| `0x02E9`–`0x02EB` | températures ambiantes 1 à 3 retenues, °C ×10 | |
+| `0x02F7` | dispositifs présents (télécommande, appli, PC, sondes sans fil 1 à 3…) | |
+| `0x0549` (octet haut) | entrée ambiante 1 : 0 aucune, 1 sonde, 2 thermostat | paramètre installateur ; ordre d'après la liste de l'appli |
+| `0x052B` (octet bas) | passage automatique à l'heure d'été | |
+| `0x0538` | heure depuis le web | |
+| `0x0579` | hystérésis ambiante, °C ×10 | paramètre CAT, lecture seule |
+| `0x06EA`–`0x06F0` | sonde sans fil 1 : intervalle, compteur, température °C ×10, CO2 ppm, humidité, batterie, flags | sondes 2 et 3 à `0x06FF` et `0x0714` |
