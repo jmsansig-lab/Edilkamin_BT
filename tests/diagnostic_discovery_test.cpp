@@ -1,5 +1,8 @@
 #include "DiagnosticDiscovery.h"
+#include "SensorDiscovery.h"
 #include <assert.h>
+#include <fstream>
+#include <iterator>
 #include <set>
 #include <string>
 
@@ -87,5 +90,20 @@ int main() {
     assert(config["availability"].size() == (alarm ? 2 : 1));
     assert(ids.insert(config["unique_id"].as<std::string>()).second);
   }
+  // v3.6.1: a diagnostic must never share the state topic of a main entity.
+  for (const char *path : {"src/main.cpp", "src/Helper.h", "src/FanDiscovery.h"}) {
+    std::ifstream file(path);
+    assert(file);
+    const std::string code((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    for (unsigned i = 0; i < Diagnostics::Count; ++i)
+      assert(code.find(std::string("322707E4/") + Diagnostics::fields[i].key + "/state") == std::string::npos);
+  }
+  for (unsigned i = 0; i < Diagnostics::Count; ++i)
+    for (unsigned j = 0; j < SensorDiscovery::Count; ++j) {
+      char a[120], b[120];
+      DiagnosticDiscovery::topic(a, sizeof(a), i, "state");
+      SensorDiscovery::topic(b, sizeof(b), static_cast<SensorDiscovery::Id>(j), "state");
+      assert(strcmp(a, b));
+    }
   puts("Diagnostic discovery tests passed");
 }

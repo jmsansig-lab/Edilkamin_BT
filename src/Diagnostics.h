@@ -217,7 +217,8 @@ static const Field fields[Count] = {
   {"pellet_thermostat", "Contact thermostat pellets", 0x02c2, 1, Bit, nullptr, 0},
   {"fumes_pressure_switch", "Contact pressostat fum\u00e9es", 0x02c2, 1, Bit, nullptr, 1},
   // User menu.
-  {"chrono_mode", "Mode du chrono", 0x0522, 1, ChoiceHigh, nullptr, 2, ChronoModes},
+  // "chrono_mode" is already the topic of the chrono ON/OFF switch.
+  {"chrono_type", "Mode du chrono", 0x0522, 1, ChoiceHigh, nullptr, 2, ChronoModes},
   {"language", "Langue", 0x0523, 1, ChoiceLow, nullptr, 10, Languages},
   {"temperature_unit", "Unit\u00e9 de temp\u00e9rature", 0x0524, 1, ChoiceLow, nullptr, 2, Units},
   {"clock_format", "Format de l'heure", 0x0531, 1, ChoiceLow, nullptr, 2, ClockFormats},
