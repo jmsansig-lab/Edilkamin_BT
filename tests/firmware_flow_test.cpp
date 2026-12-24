@@ -111,6 +111,7 @@ static void reset() {
   currentScanChunk = -1;
   alarmLogIndex = alarmLogCount = alarmLogReadIndex = alarmLogRequestedIndex = -1;
   alarmLogPending = false;
+  alarmHistoryNext = AlarmLog::HistoryGroups;
   bleConnected = true;
 }
 static void mqtt(const char *topic, const std::string &value) {
@@ -355,6 +356,29 @@ int main() {
     assert(attrs["label_fr"] == "Coupure de courant");
     assert(attrs["logged_alarms"] == 80);
   }
+  // v3.5.0 history: groups of slots 80-83, 76-79, 72-75, 68-71.
+  for (byte step = 0; step < AlarmLog::HistoryGroups; ++step) {
+    const uint16_t start = 0x033c + (20 - step) * 16;
+    assert(state("alarm_history/state").empty());
+    assert(writeBtData()); sent({1, 3, (byte)(start >> 8), (byte)start, 0, 16});
+    std::vector<byte> frame = {1, 3, 32};
+    for (byte i = 0; i < 4; ++i)
+      for (byte b : {(byte)0x52, (byte)0xfd, (byte)0x6a, (byte)0x02, (byte)0, (byte)(4 * (20 - step) + i - 67), (byte)0, (byte)0xff})
+        frame.push_back(b);
+    byte buffer[BleFrame::MaxSize] = {};
+    memcpy(buffer + 20, frame.data(), frame.size());
+    const auto crc = Modbus::crc16(buffer + 20, frame.size());
+    buffer[20 + frame.size()] = crc & 0xff;
+    buffer[21 + frame.size()] = crc >> 8;
+    assert(processBtResponseData(buffer, ((frame.size() + 22) / 16 + 1) * 16));
+  }
+  {
+    JsonDocument history;
+    assert(state("alarm_history/state").size() < 1900);
+    assert(!deserializeJson(history, state("alarm_history/state")));
+    assert(history["alarmes"].size() == 10);
+    for (int i = 0; i < 10; ++i) assert(history["alarmes"][i]["code"] == 13 - i); // newest first
+  }
   // Same header again: nothing new to read.
   diagnosticNext = Diagnostics::LoggedAlarmCount; // same register as AlarmLogIndex
   assert(writeBtData()); assert(reply({1,3,2,81,80}));
@@ -367,6 +391,25 @@ int main() {
   assert(writeBtData()); sent({1,3,4,0x80,0,4});
   handleBtFailure();
   assert(alarmLogRequestedIndex == -1 && alarmLogReadIndex == 81);
+  // A failed history read stops there and starts over at the next refresh.
+  reset();
+  alarmLogReadIndex = 81; alarmLogCount = 100;
+  startAlarmHistory(0); // the ring wraps: slots 0-3, then 96-99
+  assert(writeBtData()); sent({1, 3, 3, 0x3c, 0, 16});
+  assert(writeBtData()); sent({1, 3, 4, 0xbc, 0, 16});
+  handleBtFailure();
+  assert(!writeQueueHasElements() && alarmLogReadIndex == -1);
+
+  // Board texts are read once an hour, live values at each refresh.
+  reset();
+  publishDiagnostic(Diagnostics::MotherboardName, "LX0320 1.2");
+  fakeMillis += 6UL * 60 * 1000;
+  diagnosticNext = Diagnostics::MotherboardName;
+  assert(writeBtData()); sent({1, 3, 0, 0x1a, 0, 8}); // name skipped, still fresh
+  assert(diagnosticUpdated[Diagnostics::MotherboardName] == fakeMillis);
+  fakeMillis += diagnosticTextInterval;
+  diagnosticNext = Diagnostics::MotherboardName;
+  assert(writeBtData()); sent({1, 3, 0, 0x12, 0, 8});
 
   reset();
   mqtt("alarm_reset/set", "invalid"); assert(!alarmReset.busy());

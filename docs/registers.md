@@ -245,6 +245,18 @@ vérifié avec l'horloge : jour bas / mois haut).
 | `0x0537` | correction de la sonde de la télécommande, °C ×10 | |
 | `0x0557` (octet haut) | puissance maximale en automatique | paramètre installateur |
 
+### Ajouts de la v3.5.0 (lecture seule)
+
+| Registre | Contenu | Statut |
+|---|---|---|
+| `0x02F2` bit 4 | demande de chaleur : `03D0` en chauffe, `00C0` / `0040` au repos (10 jours de relevés) | ✅ |
+| `0x02FD` | temps avant nettoyage du brasier, 1 439 s au plus relevé, 0 à l'arrêt | ✅ |
+| `0x02C9` / `0x02CA` | ventilateurs 1 / 2 en direct, % : mêmes valeurs que les V1 à V5 du menu technique | 🟡 |
+| `0x02C2` bit 3 | contact domotique | 🟡 |
+| `0x0549` (octet bas) | entrée ambiante : 1 = sonde sur la Celia | 🟡 |
+| `0x052E` | capteur de pellets ON/OFF | 🟡 |
+| `0x031B` | Easy Timer, valeur brute, codage à décoder | ❔ |
+
 `0x04F8`–`0x0521` (« semaine B ») est nommé programme de **puissance** (mode manuel) dans l'appli Service.
 
 `0x052B` : octet bas = Relax, octet haut = heure d'été automatique. Avant la v3.4.8, le bouton Relax écrivait les

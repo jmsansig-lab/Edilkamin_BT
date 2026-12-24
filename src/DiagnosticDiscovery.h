@@ -11,8 +11,8 @@ inline void topic(char *out, size_t size, unsigned id, const char *suffix) {
   snprintf(out, size, "edilkamin/322707E4/%s/%s", Diagnostics::fields[id].key, suffix);
 }
 inline void configTopic(char *out, size_t size, unsigned id) {
-  snprintf(out, size, "homeassistant/sensor/edilkamin_322707E4_%s/config",
-           Diagnostics::fields[id].key);
+  snprintf(out, size, "homeassistant/%s/edilkamin_322707E4_%s/config",
+           Diagnostics::binary(id) ? "binary_sensor" : "sensor", Diagnostics::fields[id].key);
 }
 inline void availability(JsonDocument &config, const char *dataTopic = nullptr) {
   config["availability_mode"] = "all";
@@ -59,7 +59,7 @@ inline void build(JsonDocument &config, unsigned id) {
       config.remove("entity_category");
       config["state_class"] = "measurement";
       if (!strcmp(f.unit, "\u00b0C")) config["device_class"] = "temperature";
-      else if (!strcmp(f.unit, "rpm")) config["icon"] = "mdi:fan";
+      else if (!strcmp(f.unit, "rpm") || !strcmp(f.unit, "%")) config["icon"] = "mdi:fan";
       else if (!strcmp(f.unit, "V")) config["device_class"] = "voltage";
       else if (!strcmp(f.unit, "dBm")) config["device_class"] = "signal_strength";
       else config["icon"] = "mdi:gauge";

@@ -13,6 +13,8 @@ int main() {
     assert(ids.insert(config["unique_id"].as<std::string>()).second);
     char topic[120]; DiagnosticDiscovery::configTopic(topic, sizeof(topic), i);
     assert(topics.insert(topic).second);
+    assert((strstr(topic, "/binary_sensor/") != nullptr) == Diagnostics::binary(i));
+    assert(!Diagnostics::binary(i) || !DiagnosticDiscovery::isSetting(i));
     const char *unit = Diagnostics::fields[i].unit;
     const bool live = unit && strcmp(unit, "h") && strcmp(unit, "s");
     assert(live ? config["entity_category"].isNull()

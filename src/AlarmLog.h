@@ -55,6 +55,25 @@ inline bool decode(const uint8_t *data, size_t size, Entry &entry) {
   return true;
 }
 
+// History: whole groups of four slots, newest group first. The group holding
+// the newest slot may contain only one recent entry, hence four groups for ten.
+constexpr uint8_t GroupSlots = 4;
+constexpr uint8_t HistorySize = 10;
+constexpr uint8_t HistoryGroups = 4;
+inline uint8_t historyGroup(uint8_t newest, uint8_t step) {
+  constexpr uint8_t groups = Slots / GroupSlots;
+  return static_cast<uint8_t>((newest / GroupSlots + groups - step % groups) % groups);
+}
+inline bool requestGroup(uint8_t out[6], uint8_t group) {
+  if (group >= Slots / GroupSlots || !request(out, group * GroupSlots)) return false;
+  out[5] = GroupSlots * EntryRegisters;
+  return true;
+}
+// Rank of a slot: 0 = newest alarm, 1 = the one before...
+inline uint8_t historyRank(uint8_t newest, uint8_t slot) {
+  return static_cast<uint8_t>((newest + Slots - slot) % Slots);
+}
+
 // Alarm names as used by the Edilkamin cloud integration; French labels for
 // local display. Unknown codes are reported as "Code N".
 struct Label {

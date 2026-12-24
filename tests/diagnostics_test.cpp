@@ -59,4 +59,14 @@ int main() {
   assert(decode(PelletQuantity, haut, 2, out, sizeof(out)) && !strcmp(out, "Haut"));
   assert(decode(PelletQuantity, odd, 2, out, sizeof(out)) && !strcmp(out, "-10 %"));
   assert(!decode(IgnitionCount, nullptr, 2, out, sizeof(out)));
+  // v3.5.0: words seen on a Celia while heating and at rest.
+  const uint8_t heating[] = {0x03, 0xd0}, rest[] = {0x00, 0xc0}, contact[] = {0, 0x08};
+  assert(decode(HeatDemand, heating, 2, out, sizeof(out)) && !strcmp(out, "ON"));
+  assert(decode(HeatDemand, rest, 2, out, sizeof(out)) && !strcmp(out, "OFF"));
+  assert(decode(DomoticContact, contact, 2, out, sizeof(out)) && !strcmp(out, "ON"));
+  assert(decode(DomoticContact, zero, 2, out, sizeof(out)) && !strcmp(out, "OFF"));
+  const uint8_t probe[] = {0, 1}, bad[] = {0, 3}, clean[] = {0x05, 0x9f};
+  assert(decode(RoomInput, probe, 2, out, sizeof(out)) && !strcmp(out, "Sonde"));
+  assert(!decode(RoomInput, bad, 2, out, sizeof(out)));
+  assert(decode(BrazierCleaning, clean, 2, out, sizeof(out)) && !strcmp(out, "1439"));
 }

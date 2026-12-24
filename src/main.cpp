@@ -147,6 +147,10 @@ bool diagnosticSeen[Diagnostics::Count] = {};
 bool diagnosticValid[Diagnostics::Count] = {};
 char diagnosticValues[Diagnostics::Count][24] = {};
 unsigned long diagnosticUpdated[Diagnostics::Count] = {};
+// Board names and versions do not change while running: read them once an hour
+// so that new live values do not lengthen the BLE window.
+unsigned long diagnosticTextRead[Diagnostics::Count] = {};
+const unsigned long diagnosticTextInterval = 60UL * 60 * 1000;
 unsigned diagnosticNext = 0;
 int currentDiagnostic = -1;
 unsigned long diagnosticLastRefresh = 0;
@@ -191,6 +195,10 @@ int alarmLogReadIndex = -1;
 int alarmLogRequestedIndex = -1;
 bool alarmLogPending = false;
 bool alarmLogDiscoveryDirty = true;
+// v3.5.0: the ten newest alarms, read again only after a new one.
+AlarmLog::Entry alarmHistory[AlarmLog::HistorySize] = {};
+uint8_t alarmHistoryNewest = 0;
+uint8_t alarmHistoryNext = AlarmLog::HistoryGroups;
 static byte lastBtPacket[BleFrame::MaxRequestSize];
 static size_t lastBtPacketSize = 32;
 static byte lastBtCommand[StoveClock::FrameSize];
@@ -373,7 +381,7 @@ void invalidateDiagnostic(unsigned id) {
 void publishDiagnostic(unsigned id, const char *value) {
   if (!diagnosticSeen[id]) diagnosticDiscoveryDirty = true;
   diagnosticSeen[id] = diagnosticValid[id] = true;
-  diagnosticUpdated[id] = millis();
+  diagnosticUpdated[id] = diagnosticTextRead[id] = millis();
   snprintf(diagnosticValues[id], sizeof(diagnosticValues[id]), "%s", value);
   char topic[120];
   DiagnosticDiscovery::topic(topic, sizeof(topic), id, "state");
@@ -593,6 +601,58 @@ void publishLastAlarmDiscovery() {
   serializeJson(config, payload);
   alarmLogDiscoveryDirty = !mqttClient.publish(
       "homeassistant/sensor/edilkamin_322707E4_last_alarm/config", payload.c_str(), true);
+  config["name"] = "Historique des alarmes";
+  config["unique_id"] = "322707E4_edilkamin_alarm_history";
+  config["state_topic"] = "edilkamin/322707E4/alarm_history/state";
+  config["value_template"] = "{{ value_json.alarmes | count }}";
+  config["json_attributes_topic"] = "edilkamin/322707E4/alarm_history/state";
+  config["icon"] = "mdi:history";
+  config["entity_category"] = "diagnostic";
+  payload = "";
+  serializeJson(config, payload);
+  if (!mqttClient.publish("homeassistant/sensor/edilkamin_322707E4_alarm_history/config",
+                          payload.c_str(), true))
+    alarmLogDiscoveryDirty = true;
+}
+
+void publishAlarmHistory() {
+  JsonDocument doc;
+  JsonArray list = doc["alarmes"].to<JsonArray>();
+  for (const auto &entry : alarmHistory) {
+    if (!entry.code) continue;
+    char label[48];
+    char date[24];
+    AlarmLog::text(entry.code, true, label, sizeof(label));
+    if (!AlarmLog::isoDate(entry.timestamp, date, sizeof(date))) continue;
+    JsonObject item = list.add<JsonObject>();
+    item["date"] = date;
+    item["code"] = entry.code;
+    item["alarme"] = label;
+  }
+  String payload;
+  serializeJson(doc, payload);
+  mqttClient.publish("edilkamin/322707E4/alarm_history/state", payload.c_str(), true);
+}
+
+void startAlarmHistory(uint8_t newest) {
+  memset(alarmHistory, 0, sizeof(alarmHistory));
+  alarmHistoryNewest = newest;
+  alarmHistoryNext = 0;
+}
+
+// data/size: validated FC03 payload of the group requested last.
+void storeAlarmHistory(const byte *data, size_t size) {
+  constexpr size_t entrySize = AlarmLog::EntryRegisters * 2;
+  if (size != AlarmLog::GroupSlots * entrySize || alarmHistoryNext == 0) return;
+  const uint8_t group = AlarmLog::historyGroup(alarmHistoryNewest, alarmHistoryNext - 1);
+  for (uint8_t i = 0; i < AlarmLog::GroupSlots; ++i) {
+    const uint8_t rank = AlarmLog::historyRank(alarmHistoryNewest, group * AlarmLog::GroupSlots + i);
+    AlarmLog::Entry entry;
+    if (rank < AlarmLog::HistorySize && rank < alarmLogCount &&
+        AlarmLog::decode(data + i * entrySize, entrySize, entry))
+      alarmHistory[rank] = entry;
+  }
+  if (alarmHistoryNext >= AlarmLog::HistoryGroups) publishAlarmHistory();
 }
 
 void publishLastAlarm(const AlarmLog::Entry &entry, uint8_t slot) {
@@ -740,7 +800,7 @@ bool writeQueueHasElements() {
   if (fanRefreshStep < fanRefreshComplete || fans.pending() || controlTransaction.pending() ||
       alarmReset.busy() || clockFramePending || diagnosticNext < Diagnostics::Count ||
       techNext < TechMenu::Blocks || alarmLogPending || chronoWriter.busy() ||
-      chronoNext < Chrono::Blocks)
+      chronoNext < Chrono::Blocks || alarmHistoryNext < AlarmLog::HistoryGroups)
     return true;
   for (uint8_t i = 0; i < btWriteQueueLength; i++) {
     if (btWriteQueue[i].name != Helper::NO_CMD)
@@ -765,6 +825,10 @@ void handleBtFailure() {
   }
   currentScanChunk = -1;
   if (currentOp == Helper::READ_ALARM_LOG) alarmLogRequestedIndex = -1;
+  if (currentOp == Helper::READ_ALARM_HISTORY) {
+    alarmHistoryNext = AlarmLog::HistoryGroups;
+    alarmLogReadIndex = -1; // starts over at the next refresh
+  }
   if (alarmReset.busy()) {
     alarmReset.fail();
     publishAlarmResult();
@@ -929,6 +993,11 @@ bool writeBtData() {
   while (!selected && diagnosticNext < Diagnostics::Count) {
     const unsigned id = diagnosticNext++;
     if (Diagnostics::duplicateRead(id)) continue; // published with its twin
+    if (Diagnostics::fields[id].kind == Diagnostics::Text && diagnosticValid[id] &&
+        millis() - diagnosticTextRead[id] < diagnosticTextInterval) {
+      diagnosticUpdated[id] = millis();
+      continue;
+    }
     Diagnostics::request(lastBtCommand, id);
     // The app negotiates a larger MTU for complete characteristic values.
     // Never turn an unsupported long notification into a disconnect loop.
@@ -972,6 +1041,16 @@ bool writeBtData() {
         AlarmLog::request(lastBtCommand, slot)) {
       alarmLogRequestedIndex = alarmLogIndex;
       currentOp = Helper::READ_ALARM_LOG;
+      selected = true;
+    }
+  }
+  if (!selected && alarmHistoryNext < AlarmLog::HistoryGroups) {
+    AlarmLog::requestGroup(lastBtCommand,
+                           AlarmLog::historyGroup(alarmHistoryNewest, alarmHistoryNext++));
+    if (BleFrame::expectedResponseSize(lastBtCommand) + 3 > bleMtu) {
+      alarmHistoryNext = AlarmLog::HistoryGroups;
+    } else {
+      currentOp = Helper::READ_ALARM_HISTORY;
       selected = true;
     }
   }
@@ -1167,8 +1246,11 @@ bool processBtResponseData(byte *btData, size_t length = 32) {
           AlarmLog::decode(frame + 3, frame[2], entry)) {
         publishLastAlarm(entry, slot);
         alarmLogReadIndex = alarmLogRequestedIndex;
+        startAlarmHistory(slot);
       }
       alarmLogRequestedIndex = -1;
+    } else if (currentOp == Helper::READ_ALARM_HISTORY) {
+      storeAlarmHistory(decrypted + 23, decrypted[22]);
     } else if (currentOp == Helper::READ_SCAN) {
       // Validated FC03 reply: byte count at [2], data from [3].
       const byte *frame = decrypted + 20;

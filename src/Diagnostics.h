@@ -11,7 +11,8 @@
 // See .local/research/service-diagnostics-map.txt for evidence and limits.
 namespace Diagnostics {
 enum Kind { Text, U8High, U8Low, U16, U8LowTenths, SumU16, U16Tenths, PelletLevel, ClockTime,
-            OnOffHigh, OnOffLow, S16, S16Tenths };
+            OnOffHigh, OnOffLow, S16, S16Tenths,
+            Bit3, Bit4, RoomInputType };
 enum Id {
   MotherboardSerial, MotherboardName, MotherboardBootloader,
   MotherboardBootloaderVersion, MotherboardApplication,
@@ -29,6 +30,8 @@ enum Id {
   DstAuto, WebTime, RemoteSound, RemoteBrightness, RemoteBrightnessIdle,
   RemoteScreenTime, RemoteScreenTimeIdle, RemoteProbeOffset, RoomHysteresis,
   RemoteBattery, RemoteSignal, RemoteTemperature, StoveProbe, ServiceHours,
+  HeatDemand, BrazierCleaning, Fan1Live, Fan2Live, DomoticContact,
+  RoomInput, PelletSensor, EasyTimerRaw,
   Count
 };
 struct Field {
@@ -126,8 +129,26 @@ static const Field fields[Count] = {
   {"remote_signal", "Signal t\u00e9l\u00e9commande", 0x0297, 1, S16, "dBm"},
   {"remote_temperature", "Temp\u00e9rature t\u00e9l\u00e9commande", 0x0269, 1, S16Tenths, "\u00b0C"},
   {"stove_probe", "Sonde interne du po\u00eale", 0x02b2, 1, S16Tenths, "\u00b0C"},
-  {"service_hours", "Heures avant entretien", 0x02ed, 1, U16, "h"}
+  {"service_hours", "Heures avant entretien", 0x02ed, 1, U16, "h"},
+  // v3.5.0, read only. Checked against ten days of exploration dumps (Celia):
+  // 0x02F2 = 0x03D0 while heating, 0x00C0 or 0x0040 otherwise.
+  {"heat_demand", "Demande de chaleur", 0x02f2, 1, Bit4, nullptr},
+  // Counts down from at most 25 min while burning, 0 otherwise.
+  {"brazier_cleaning", "Temps avant nettoyage du brasier", 0x02fd, 1, U16, "s"},
+  // Matches the V1..V5 percentages of the technical menu (25/20, 45/45...).
+  {"fan1_live", "Ventilateur 1 en direct", 0x02c9, 1, U16, "%"},
+  {"fan2_live", "Ventilateur 2 en direct", 0x02ca, 1, U16, "%"},
+  {"domotic_contact", "Contact domotique", 0x02c2, 1, Bit3, nullptr},
+  {"room_input", "Entr\u00e9e ambiante", 0x0549, 1, RoomInputType, nullptr},
+  {"pellet_sensor", "Capteur de pellets", 0x052e, 1, OnOffLow, nullptr},
+  // Layout not decoded yet: raw value, 0 when unused.
+  {"easy_timer_raw", "Easy Timer (brut)", 0x031b, 1, U16, nullptr}
 };
+
+// Published as ON/OFF without being a writable setting.
+inline bool binary(unsigned index) {
+  return index == HeatDemand || index == DomoticContact || index == PelletSensor;
+}
 
 // Several fields can share one register: a pass reads it once and
 // decodeDiagnostics() publishes every field it holds.
@@ -204,6 +225,17 @@ inline bool decode(unsigned index, const uint8_t *data, size_t size,
     const uint8_t flag = f.kind == OnOffHigh ? data[0] : data[1];
     if (flag > 1 || outsize < 4) return false;
     strcpy(out, flag ? "ON" : "OFF");
+    return true;
+  }
+  if (f.kind == Bit3 || f.kind == Bit4) {
+    if (outsize < 4) return false;
+    strcpy(out, data[1] & (f.kind == Bit3 ? 0x08 : 0x10) ? "ON" : "OFF");
+    return true;
+  }
+  if (f.kind == RoomInputType) {
+    static const char *const names[] = {"Aucune", "Sonde", "Thermostat"};
+    if (data[1] > 2 || strlen(names[data[1]]) >= outsize) return false;
+    strcpy(out, names[data[1]]);
     return true;
   }
   if (f.kind == S16 || f.kind == S16Tenths) {

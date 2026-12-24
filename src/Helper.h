@@ -105,7 +105,8 @@ public:
     SET_CLOCK,
     SET_SETTING_WORD,
     SET_SETTING_HIGH,
-    SET_SETTING_LOW
+    SET_SETTING_LOW,
+    READ_ALARM_HISTORY
   };
 
   struct structDatagram {
