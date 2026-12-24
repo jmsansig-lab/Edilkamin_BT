@@ -10,7 +10,8 @@
 // Shared-memory byte offsets map to Modbus register = byte offset / 2.
 // See .local/research/service-diagnostics-map.txt for evidence and limits.
 namespace Diagnostics {
-enum Kind { Text, U8High, U8Low, U16, U8LowTenths, SumU16, U16Tenths, PelletLevel, ClockTime };
+enum Kind { Text, U8High, U8Low, U16, U8LowTenths, SumU16, U16Tenths, PelletLevel, ClockTime,
+            OnOffHigh, OnOffLow, S16, S16Tenths };
 enum Id {
   MotherboardSerial, MotherboardName, MotherboardBootloader,
   MotherboardBootloaderVersion, MotherboardApplication,
@@ -24,7 +25,11 @@ enum Id {
   WorkingHoursP4, WorkingHoursP5, WorkingHoursTotal, AlarmLogIndex,
   ActualPower, StandbyDelay, FumesTarget, ExtractorSpeedTarget,
   ExtractorSpeed, PelletQuantity, ScrewSpeedTarget, ScrewSpeed,
-  LeonardoTarget, Leonardo, StoveClock, Count
+  LeonardoTarget, Leonardo, StoveClock,
+  DstAuto, WebTime, RemoteSound, RemoteBrightness, RemoteBrightnessIdle,
+  RemoteScreenTime, RemoteScreenTimeIdle, RemoteProbeOffset, RoomHysteresis,
+  RemoteBattery, RemoteSignal, RemoteTemperature, StoveProbe, ServiceHours,
+  Count
 };
 struct Field {
   const char *key;
@@ -105,8 +110,32 @@ static const Field fields[Count] = {
   // v3.4.4 stove clock (confirmed 23/12/2026 by moving the remote clock +10 min):
   // 0x0316 month/day, 0x0317 year, 0x0318 minutes/hours, 0x0319 weekday
   // (Monday = 0)/seconds, high byte first. Published as "DD/MM/YYYY HH:MM:SS".
-  {"stove_clock", "Heure du po\u00eale", 0x0316, 4, ClockTime, nullptr}
+  {"stove_clock", "Heure du po\u00eale", 0x0316, 4, ClockTime, nullptr},
+  // v3.4.8, names from the service app DWARF. Even byte offset = low byte.
+  // 0x052B shares its register with Relax (low byte).
+  {"dst_auto", "Heure d'\u00e9t\u00e9 automatique", 0x052b, 1, OnOffHigh, nullptr},
+  {"web_time", "Synchro web de l'heure", 0x0538, 1, OnOffLow, nullptr},
+  {"remote_sound", "Son t\u00e9l\u00e9commande", 0x0524, 1, OnOffHigh, nullptr},
+  {"remote_brightness", "Luminosit\u00e9 t\u00e9l\u00e9commande", 0x052f, 1, U8Low, "%"},
+  {"remote_brightness_idle", "Luminosit\u00e9 t\u00e9l\u00e9commande en veille", 0x052f, 1, U8High, "%"},
+  {"remote_screen_time", "Dur\u00e9e \u00e9cran t\u00e9l\u00e9commande", 0x0530, 1, U8Low, "s"},
+  {"remote_screen_time_idle", "Dur\u00e9e \u00e9cran t\u00e9l\u00e9commande en veille", 0x0530, 1, U8High, "s"},
+  {"remote_probe_offset", "Correction sonde t\u00e9l\u00e9commande", 0x0537, 1, S16Tenths, "\u00b0C"},
+  {"room_hysteresis", "Hyst\u00e9r\u00e9sis ambiante", 0x0579, 1, S16Tenths, "\u00b0C"},
+  {"remote_battery", "Batterie t\u00e9l\u00e9commande", 0x0267, 1, U16Tenths, "V"},
+  {"remote_signal", "Signal t\u00e9l\u00e9commande", 0x0297, 1, S16, "dBm"},
+  {"remote_temperature", "Temp\u00e9rature t\u00e9l\u00e9commande", 0x0269, 1, S16Tenths, "\u00b0C"},
+  {"stove_probe", "Sonde interne du po\u00eale", 0x02b2, 1, S16Tenths, "\u00b0C"},
+  {"service_hours", "Heures avant entretien", 0x02ed, 1, U16, "h"}
 };
+
+// Several fields can share one register: a pass reads it once and
+// decodeDiagnostics() publishes every field it holds.
+inline bool duplicateRead(unsigned index) {
+  for (unsigned i = 0; i < index && index < Count; ++i)
+    if (fields[i].reg == fields[index].reg && fields[i].count == fields[index].count) return true;
+  return false;
+}
 
 inline void request(uint8_t out[6], unsigned index) {
   memset(out, 0, 6);
@@ -166,6 +195,24 @@ inline bool decode(unsigned index, const uint8_t *data, size_t size,
     const int written = name ? snprintf(out, outsize, "%s", name)
                              : snprintf(out, outsize, "%d %%", level);
     if (written < 0 || static_cast<size_t>(written) >= outsize) {
+      out[0] = '\0';
+      return false;
+    }
+    return true;
+  }
+  if (f.kind == OnOffHigh || f.kind == OnOffLow) {
+    const uint8_t flag = f.kind == OnOffHigh ? data[0] : data[1];
+    if (flag > 1 || outsize < 4) return false;
+    strcpy(out, flag ? "ON" : "OFF");
+    return true;
+  }
+  if (f.kind == S16 || f.kind == S16Tenths) {
+    const int number = static_cast<int16_t>((static_cast<uint16_t>(data[0]) << 8) | data[1]);
+    const unsigned size10 = static_cast<unsigned>(number < 0 ? -number : number);
+    const int length = f.kind == S16
+        ? snprintf(out, outsize, "%d", number)
+        : snprintf(out, outsize, "%s%u.%u", number < 0 ? "-" : "", size10 / 10, size10 % 10);
+    if (length < 0 || static_cast<size_t>(length) >= outsize) {
       out[0] = '\0';
       return false;
     }

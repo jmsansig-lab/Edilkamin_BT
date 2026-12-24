@@ -62,7 +62,7 @@ static const Param params[] = {
   {"tm_fumes_off", "T° fumées OFF", 0x05a8, Word, Tenths, C},
   {"tm_cooling_extractor", "Extracteur refroidissement", 0x05a9, Word, Plain, "rpm"},
   {"tm_screw_pmax", "Vis P.MAX", 0x05ab, Word, Plain, "rpm"},
-  {"tm_fumes_pmin", "T° fumées P.MIN", 0x05ac, Word, Tenths, C},
+  {"tm_fumes_pmin", "T° fumées P.MIN", 0x05b2, Word, Tenths, C},
   {"tm_fumes_pmax", "T° fumées P.MAX", 0x05ad, Word, Tenths, C},
   {"tm_leonardo_pmax", "Leonardo P.MAX", 0x05ae, Word, Plain, nullptr},
   {"tm_extractor_pmax", "Extracteur P.MAX", 0x05af, Word, Plain, "rpm"},

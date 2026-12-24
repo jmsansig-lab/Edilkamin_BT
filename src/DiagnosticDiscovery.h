@@ -1,6 +1,7 @@
 #pragma once
 #include "Diagnostics.h"
 #include "TechMenu.h"
+#include "UserSettings.h"
 #include <ArduinoJson.h>
 #include <stdio.h>
 #include <string.h>
@@ -43,7 +44,11 @@ inline void build(JsonDocument &config, unsigned id) {
   device(config);
   if (f.unit) {
     config["unit_of_measurement"] = f.unit;
-    if (!strcmp(f.unit, "h")) {
+    if (id == Diagnostics::ServiceHours) {
+      // Counts down to the next service, so never "total_increasing".
+      config["device_class"] = "duration";
+      config["state_class"] = "measurement";
+    } else if (!strcmp(f.unit, "h")) {
       config["device_class"] = "duration";
       config["state_class"] = "total_increasing";
     } else if (!strcmp(f.unit, "s")) {
@@ -55,6 +60,8 @@ inline void build(JsonDocument &config, unsigned id) {
       config["state_class"] = "measurement";
       if (!strcmp(f.unit, "\u00b0C")) config["device_class"] = "temperature";
       else if (!strcmp(f.unit, "rpm")) config["icon"] = "mdi:fan";
+      else if (!strcmp(f.unit, "V")) config["device_class"] = "voltage";
+      else if (!strcmp(f.unit, "dBm")) config["device_class"] = "signal_strength";
       else config["icon"] = "mdi:gauge";
     }
   }
@@ -67,7 +74,9 @@ inline void setting(JsonDocument &config, unsigned id) {
   config.clear();
   char buffer[120];
   const bool pellet = id == Diagnostics::PelletQuantity;
-  config["name"] = pellet ? "Quantit\u00e9 pellets" : "D\u00e9lai de standby";
+  const UserSettings::Setting *user = UserSettings::find(id);
+  config["name"] = user ? Diagnostics::fields[id].name
+                 : pellet ? "Quantit\u00e9 pellets" : "D\u00e9lai de standby";
   snprintf(buffer, sizeof(buffer), "322707E4_edilkamin_%s_setting", Diagnostics::fields[id].key);
   config["unique_id"] = buffer;
   topic(buffer, sizeof(buffer), id, "state");
@@ -78,7 +87,17 @@ inline void setting(JsonDocument &config, unsigned id) {
   config["retain"] = false;
   config["device"]["identifiers"].to<JsonArray>().add("322707E4");
   config["entity_category"] = "config";
-  if (pellet) {
+  if (user) {
+    config["icon"] = user->icon;
+    if (!user->toggle) {
+      const double scale = user->tenths ? 10.0 : 1.0;
+      config["unit_of_measurement"] = Diagnostics::fields[id].unit;
+      config["min"] = user->min / scale;
+      config["max"] = user->max / scale;
+      config["step"] = user->step / scale;
+      config["mode"] = "box";
+    }
+  } else if (pellet) {
     config["icon"] = "mdi:grain";
     JsonArray options = config["options"].to<JsonArray>();
     options.add("Bas");
@@ -98,10 +117,13 @@ inline void setting(JsonDocument &config, unsigned id) {
 }
 inline void settingConfigTopic(char *out, size_t size, unsigned id) {
   snprintf(out, size, "homeassistant/%s/edilkamin_322707E4_%s/config",
-           id == Diagnostics::PelletQuantity ? "select" : "number", Diagnostics::fields[id].key);
+           id == Diagnostics::PelletQuantity ? "select"
+           : UserSettings::find(id) && UserSettings::find(id)->toggle ? "switch" : "number",
+           Diagnostics::fields[id].key);
 }
 inline bool isSetting(unsigned id) {
-  return id == Diagnostics::PelletQuantity || id == Diagnostics::StandbyDelay;
+  return id == Diagnostics::PelletQuantity || id == Diagnostics::StandbyDelay ||
+         UserSettings::find(id);
 }
 inline void techTopic(char *out, size_t size, unsigned id, const char *suffix) {
   snprintf(out, size, "edilkamin/322707E4/%s/%s", TechMenu::params[id].key, suffix);

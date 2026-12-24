@@ -100,10 +100,17 @@ public:
   // 0x0546 (pellet quantity): only the high byte is written, the low byte is
   // copied from a fresh read, exactly as the remote does.
   static constexpr uint16_t HighByte = 0xff00;
+  static constexpr uint16_t LowByte = 0x00ff;
+  // Registers holding two independent byte settings (Relax / DST, remote...).
+  static bool sharedBytes(uint16_t reg) {
+    return reg == 0x0524 || reg == 0x052b || reg == 0x052f || reg == 0x0530 || reg == 0x0538;
+  }
   bool begin(uint8_t command[6], uint16_t mask = OnOffBit) {
     if (pending() || command[1] != 6) return false;
     const uint16_t reg = word(command + 2);
-    if (reg != 0x031c && reg != 0x0522 && reg != 0x0529 && reg != 0x0546) return false;
+    if (reg != 0x031c && reg != 0x0522 && reg != 0x0529 && reg != 0x0546 &&
+        !sharedBytes(reg)) return false;
+    if (sharedBytes(reg) && mask != HighByte && mask != LowByte) return false;
     if (reg == 0x031c && mask != OnOffBit && mask != AirKareBit) return false;
     if (reg == 0x0546 && mask != HighByte) return false;
     memcpy(desired_, command, 6);
@@ -128,7 +135,7 @@ public:
       if (memcmp(frame, expected, 6)) { cancel(); return; }
     } else {
       if (frame[1] != 3 || frame[2] != 2) { cancel(); return; }
-      if (reg == 0x031c || reg == 0x0546) {
+      if (reg == 0x031c || reg == 0x0546 || sharedBytes(reg)) {
         const uint16_t current = word(frame + 3);
         const uint16_t value = static_cast<uint16_t>((current & ~mask_) |
                                                      (word(desired_ + 4) & mask_));

@@ -116,7 +116,8 @@ Exemple : `52FD 6A02 0015 00FF` → code 21 (coupure de courant) le 2026-05-11 2
 | `0x05A7` | Durée extinction (s) | 500 |
 | `0x05A8` | T° fumées OFF (dixièmes) | 80 °C |
 | `0x05A9` | RPM extracteur refroidissement | 1000 |
-| `0x05AC` / `0x05AD` | T° fumées P.MIN / P.MAX (dixièmes) | 150 / 240 °C |
+| `0x05B2` / `0x05AD` | T° fumées P.MIN / P.MAX (dixièmes) | 150 / 240 °C |
+| `0x05AC` | Extracteur bois P.MAX (rpm), sans objet sur un poêle à pellets | 1500 |
 | `0x05AE` | Leonardo P.MAX (adim) | 148 |
 | `0x05B3` | Leonardo P.MIN (adim) | 120 |
 | `0x05B5`–`0x05B7` (octets, bas puis haut) | Ventilateur 1 front V1→V5, % | 25 / 30 / 45 / 75 / 100 |
@@ -245,3 +246,6 @@ vérifié avec l'horloge : jour bas / mois haut).
 | `0x0557` (octet haut) | puissance maximale en automatique | paramètre installateur |
 
 `0x04F8`–`0x0521` (« semaine B ») est nommé programme de **puissance** (mode manuel) dans l'appli Service.
+
+`0x052B` : octet bas = Relax, octet haut = heure d'été automatique. Avant la v3.4.8, le bouton Relax écrivait les
+deux octets. Réglages modifiables depuis la v3.4.8 : liste fermée dans `src/UserSettings.h`, relus après écriture.

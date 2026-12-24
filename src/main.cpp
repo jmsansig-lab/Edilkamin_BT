@@ -17,6 +17,7 @@
 #include "TechMenu.h"
 #include "Chrono.h"
 #include "StoveClock.h"
+#include "UserSettings.h"
 #include "OtaUpdate.h"
 #include <LittleFS.h>
 #include <NimBLEDevice.h>
@@ -859,19 +860,27 @@ bool writeBtData() {
     }
     if (currentOp == Helper::SET_ON_OFF || currentOp == Helper::SET_ON_OFF_CHRONO ||
         currentOp == Helper::SET_WRITE_NEW_POWER || currentOp == Helper::SET_AIRKARE ||
-        currentOp == Helper::SET_PELLET_QUANTITY) {
+        currentOp == Helper::SET_PELLET_QUANTITY || currentOp == Helper::SET_RELAX_STATUS ||
+        currentOp == Helper::SET_SETTING_HIGH || currentOp == Helper::SET_SETTING_LOW) {
       transactionOp = currentOp;
       if (!controlTransaction.begin(lastBtCommand,
                                     transactionOp == Helper::SET_AIRKARE
                                         ? StoveProtocol::ControlTransaction::AirKareBit
-                                    : transactionOp == Helper::SET_PELLET_QUANTITY
+                                    : transactionOp == Helper::SET_PELLET_QUANTITY ||
+                                              transactionOp == Helper::SET_SETTING_HIGH
                                         ? StoveProtocol::ControlTransaction::HighByte
+                                    : transactionOp == Helper::SET_RELAX_STATUS ||
+                                              transactionOp == Helper::SET_SETTING_LOW
+                                        ? StoveProtocol::ControlTransaction::LowByte
                                         : StoveProtocol::ControlTransaction::OnOffBit))
         continue;
       currentOp = transactionOp == Helper::SET_ON_OFF || transactionOp == Helper::SET_AIRKARE
                       ? Helper::READ_FIREPLACE_COMMANDS :
                   transactionOp == Helper::SET_ON_OFF_CHRONO ? Helper::READ_ON_OFF_CHRONO :
-                  transactionOp == Helper::SET_PELLET_QUANTITY ? Helper::READ_DIAGNOSTIC :
+                  transactionOp == Helper::SET_RELAX_STATUS ? Helper::READ_RELAX :
+                  transactionOp == Helper::SET_PELLET_QUANTITY ||
+                          transactionOp == Helper::SET_SETTING_HIGH ||
+                          transactionOp == Helper::SET_SETTING_LOW ? Helper::READ_DIAGNOSTIC :
                   Helper::SET_CHANGE_AUTO_SWITCH;
     }
     selected = true;
@@ -890,6 +899,7 @@ bool writeBtData() {
   }
   while (!selected && diagnosticNext < Diagnostics::Count) {
     const unsigned id = diagnosticNext++;
+    if (Diagnostics::duplicateRead(id)) continue; // published with its twin
     Diagnostics::request(lastBtCommand, id);
     // The app negotiates a larger MTU for complete characteristic values.
     // Never turn an unsupported long notification into a disconnect loop.
@@ -1022,11 +1032,11 @@ bool processBtResponseData(byte *btData, size_t length = 32) {
       mqttClient.publish("edilkamin/322707E4/airkare/state",
                          (d.payload[4] & 0x04) ? "ON" : "OFF");
     } else if (currentOp == Helper::SET_RELAX_STATUS) {
-      fans.setRelax(d.payload[4] != 0 || d.payload[5] != 0);
+      fans.setRelax(d.payload[5] != 0); // high byte = automatic DST
       publishFanAvailability();
-      if (d.payload[4] == 0 && d.payload[5] == 0)
+      if (d.payload[5] == 0)
         mqttClient.publish("edilkamin/322707E4/relax/state", "OFF");
-      else if (d.payload[4] == 1 && d.payload[5] == 1)
+      else if (d.payload[5] == 1)
         mqttClient.publish("edilkamin/322707E4/relax/state", "ON");
     } else if (currentOp == Helper::SET_WRITE_NEW_POWER && !automatic) {
       currentFan1Level = d.payload[4];
@@ -1097,6 +1107,12 @@ bool processBtResponseData(byte *btData, size_t length = 32) {
       }
     } else if (currentOp == Helper::SET_WRITE_NEW_TEMP) {
       publishTemperature("edilkamin/322707E4/target_temperature/state", d.payload + 4);
+    } else if (currentOp == Helper::SET_SETTING_WORD || currentOp == Helper::SET_SETTING_HIGH ||
+               currentOp == Helper::SET_SETTING_LOW) {
+      // The echo only proves reception (see the stove clock): show what the
+      // stove holds by reading the register back.
+      const byte readBack[6] = {1, 3, d.payload[2], d.payload[3], 0, 1};
+      queueBtCommand(Helper::READ_DIAGNOSTIC, readBack);
     } else if (currentOp == Helper::SET_PELLET_QUANTITY ||
                currentOp == Helper::SET_STANDBY_TIME) {
       // The FC06 echo is the stored value: publish it as the new state.
@@ -1462,7 +1478,7 @@ void mqttCallback(String topic, byte *message, unsigned int length) {
   } else if (topic == "edilkamin/322707E4/relax/set") {
     memcpy(btCmd, h.setRelaxStatus, 6);
     if (msg == "ON") {
-      btCmd[4] = 1;
+      btCmd[4] = 0;
       btCmd[5] = 1;
     } else if (msg == "OFF") {
       btCmd[4] = 0;
@@ -1513,6 +1529,26 @@ void mqttCallback(String topic, byte *message, unsigned int length) {
       btCmd[5] = 0;
     }
     queueBtCommand(Helper::SET_STANDBY_STATUS, btCmd);
+  } else {
+    // v3.4.8 comfort settings, restricted to the UserSettings table.
+    for (unsigned i = 0; i < UserSettings::Count; ++i) {
+      const UserSettings::Setting &setting = UserSettings::settings[i];
+      char expected[80];
+      DiagnosticDiscovery::topic(expected, sizeof(expected), setting.id, "set");
+      if (topic != expected) continue;
+      int16_t raw;
+      if (!UserSettings::parse(setting, msg.c_str(), raw)) {
+        debugln(F("Rejected setting: value outside the allowed range"));
+        return;
+      }
+      byte cmd[6];
+      UserSettings::command(setting, raw, cmd);
+      queueBtCommand(setting.part == UserSettings::Word   ? Helper::SET_SETTING_WORD
+                     : setting.part == UserSettings::High ? Helper::SET_SETTING_HIGH
+                                                          : Helper::SET_SETTING_LOW,
+                     cmd);
+      return;
+    }
   }
 }
 
@@ -1649,6 +1685,11 @@ void mqttReconnect() {
     otaDiscoveryDirty = true;
     mqttClient.subscribe("edilkamin/322707E4/pellet_quantity/set", 1);
     mqttClient.subscribe("edilkamin/322707E4/standby_delay/set", 1);
+    for (unsigned i = 0; i < UserSettings::Count; ++i) {
+      char topic[80];
+      DiagnosticDiscovery::topic(topic, sizeof(topic), UserSettings::settings[i].id, "set");
+      mqttClient.subscribe(topic, 1);
+    }
     mqttClient.subscribe(ScanDiscovery::CommandTopic, 1);
     diagnosticDiscoveryDirty = scanDiscoveryDirty = alarmLogDiscoveryDirty = true;
 

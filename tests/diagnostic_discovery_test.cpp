@@ -50,6 +50,24 @@ int main() {
     char t[120];
     DiagnosticDiscovery::settingConfigTopic(t, sizeof(t), Diagnostics::PelletQuantity);
     assert(!strcmp(t, "homeassistant/select/edilkamin_322707E4_pellet_quantity/config"));
+    for (unsigned i = 0; i < UserSettings::Count; ++i) {
+      const auto &u = UserSettings::settings[i];
+      DiagnosticDiscovery::setting(c, u.id);
+      std::string payload; serializeJson(c, payload);
+      assert(payload.size() + 120 < 2048);
+      assert(c["entity_category"] == "config" && c["retain"] == false);
+      assert(ids.insert(c["unique_id"].as<std::string>()).second);
+      assert(c["min"].isNull() == u.toggle);
+      DiagnosticDiscovery::settingConfigTopic(t, sizeof(t), u.id);
+      assert(strstr(t, u.toggle ? "/switch/" : "/number/"));
+      // Only user parameters and the room hysteresis may ever be listed.
+      const uint16_t reg = Diagnostics::fields[u.id].reg;
+      assert((reg >= 0x0523 && reg <= 0x0538) || reg == 0x0579);
+    }
+    DiagnosticDiscovery::setting(c, Diagnostics::RoomHysteresis);
+    assert(c["min"] == 0.5 && c["max"] == 2.0 && c["step"] == 0.1);
+    DiagnosticDiscovery::build(c, Diagnostics::ServiceHours);
+    assert(c["state_class"] == "measurement");
     for (unsigned i = 0; i < TechMenu::Count; ++i) {
       DiagnosticDiscovery::tech(c, i);
       assert(c["entity_category"] == "diagnostic");

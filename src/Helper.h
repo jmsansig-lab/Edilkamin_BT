@@ -102,7 +102,10 @@ public:
     SET_MAINTENANCE_RESET,
     READ_CHRONO,
     SET_CHRONO,
-    SET_CLOCK
+    SET_CLOCK,
+    SET_SETTING_WORD,
+    SET_SETTING_HIGH,
+    SET_SETTING_LOW
   };
 
   struct structDatagram {
@@ -186,7 +189,7 @@ public:
   const byte setOnOffChrono[6] PROGMEM = {
       1, 6, 5, 34, 0, 0}; // B5 = preserved ChronoProgram; B6: 0=off, 1=on
   const byte setRelaxStatus[6] PROGMEM = {
-      1, 6, 5, 43, 0, 0}; // B5 = 0,1 =off,on; B6 = 0,1 =off, on; off=00 on=11
+      1, 6, 5, 43, 0, 0}; // B6 = Relax; B5 = automatic DST, kept from a fresh read
   const byte setFan1[6] PROGMEM = {
       1, 6, 5, 41, 0, 0}; // B5: Power 0-6; B6:PowerLevel (notFan)
   // Both fans share 0x052A: high byte = Fan3, low byte = Fan2.

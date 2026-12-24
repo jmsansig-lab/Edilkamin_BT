@@ -13,6 +13,7 @@
 #include "TechMenu.h"
 #include "Chrono.h"
 #include "StoveClock.h"
+#include "UserSettings.h"
 #include <assert.h>
 #include <map>
 #include <string>
@@ -336,7 +337,7 @@ int main() {
 
   // Alarm log: header 0x033A (index 81, 80 entries) -> newest slot 80.
   reset();
-  diagnosticNext = Diagnostics::AlarmLogIndex;
+  diagnosticNext = Diagnostics::LoggedAlarmCount; // same register as AlarmLogIndex
   assert(writeBtData()); sent({1,3,3,0x3a,0,1});
   assert(reply({1,3,2,81,80}));
   assert(alarmLogPending && alarmLogIndex == 81 && alarmLogCount == 80);
@@ -354,12 +355,12 @@ int main() {
     assert(attrs["logged_alarms"] == 80);
   }
   // Same header again: nothing new to read.
-  diagnosticNext = Diagnostics::AlarmLogIndex;
+  diagnosticNext = Diagnostics::LoggedAlarmCount; // same register as AlarmLogIndex
   assert(writeBtData()); assert(reply({1,3,2,81,80}));
   diagnosticNext = Diagnostics::Count;
   assert(!alarmLogPending && !writeBtData());
   // A new alarm advances the ring index; a failed read is retried later.
-  diagnosticNext = Diagnostics::AlarmLogIndex;
+  diagnosticNext = Diagnostics::LoggedAlarmCount; // same register as AlarmLogIndex
   assert(writeBtData()); assert(reply({1,3,2,82,81}));
   diagnosticNext = Diagnostics::Count;
   assert(writeBtData()); sent({1,3,4,0x80,0,4});
@@ -584,6 +585,57 @@ int main() {
   assert(writeBtData()); sent({1, 6, 5, 45, 2, 0x58});
   assert(reply({1, 6, 5, 45, 2, 0x58}));
   assert(state("standby_delay/state") == "600");
+  // v3.4.8 Relax and automatic DST share 0x052B: each keeps the other byte.
+  reset();
+  mqtt("relax/set", "ON");
+  assert(writeBtData()); sent({1, 3, 5, 43, 0, 1});
+  assert(reply({1, 3, 2, 0, 0}));
+  assert(writeBtData()); sent({1, 6, 5, 43, 0, 1});
+  assert(reply({1, 6, 5, 43, 0, 1}));
+  assert(state("relax/state") == "ON");
+  mqtt("dst_auto/set", "ON");
+  assert(writeBtData()); sent({1, 3, 5, 43, 0, 1});
+  assert(reply({1, 3, 2, 0, 1}));
+  assert(state("dst_auto/state") == "OFF");
+  assert(writeBtData()); sent({1, 6, 5, 43, 1, 1});
+  assert(reply({1, 6, 5, 43, 1, 1}));
+  assert(state("dst_auto/state") == "OFF"); // not before the read back
+  assert(writeBtData()); sent({1, 3, 5, 43, 0, 1});
+  assert(reply({1, 3, 2, 1, 1}));
+  assert(state("dst_auto/state") == "ON");
+  mqtt("relax/set", "OFF");
+  assert(writeBtData()); sent({1, 3, 5, 43, 0, 1});
+  assert(reply({1, 3, 2, 1, 1}));
+  assert(writeBtData()); sent({1, 6, 5, 43, 1, 0});
+  assert(reply({1, 6, 5, 43, 1, 0}));
+  assert(state("relax/state") == "OFF");
+  // Hysteresis: 0.5..2.0 C only, whole register, then read back.
+  reset();
+  for (auto bad : {"", "0", "0.4", "2.1", "1.05", "10", "-1", "abc", "1.", "ON"}) {
+    mqtt("room_hysteresis/set", bad);
+    assert(!writeQueueHasElements());
+  }
+  mqtt("room_hysteresis/set", "1.5");
+  assert(writeBtData()); sent({1, 6, 5, 0x79, 0, 15});
+  assert(reply({1, 6, 5, 0x79, 0, 15}));
+  assert(writeBtData()); sent({1, 3, 5, 0x79, 0, 1});
+  assert(reply({1, 3, 2, 0, 10}));
+  assert(state("room_hysteresis/state") == "1.0"); // refused by the stove: shown
+  mqtt("remote_probe_offset/set", "-1.5");
+  assert(writeBtData()); sent({1, 6, 5, 0x37, 0xff, 0xf1});
+  // Low byte setting keeps the high byte.
+  reset();
+  mqtt("remote_brightness/set", "50");
+  assert(writeBtData()); sent({1, 3, 5, 0x2f, 0, 1});
+  assert(reply({1, 3, 2, 20, 10}));
+  assert(state("remote_brightness_idle/state") == "20");
+  assert(writeBtData()); sent({1, 6, 5, 0x2f, 20, 50});
+  // Combustion parameters have no command topic.
+  reset();
+  for (auto key : {"tm_screw_pmax/set", "service_hours/set", "stove_probe/set"}) {
+    mqtt(key, "10");
+    assert(!writeQueueHasElements());
+  }
   // Technical menu: five read-only block reads, decoded per byte/word.
   reset();
   refreshDiagnostics();
