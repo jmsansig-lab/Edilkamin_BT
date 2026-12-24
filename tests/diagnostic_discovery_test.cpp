@@ -16,7 +16,7 @@ int main() {
     assert((strstr(topic, "/binary_sensor/") != nullptr) == Diagnostics::binary(i));
     assert(!Diagnostics::binary(i) || !DiagnosticDiscovery::isSetting(i));
     const char *unit = Diagnostics::fields[i].unit;
-    const bool live = unit && strcmp(unit, "h") && strcmp(unit, "s");
+    const bool live = unit && strcmp(unit, "h") && strcmp(unit, "s") && strcmp(unit, "min");
     assert(live ? config["entity_category"].isNull()
                 : config["entity_category"] == "diagnostic");
     assert(config["command_topic"].isNull());

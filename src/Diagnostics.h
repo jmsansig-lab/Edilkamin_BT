@@ -12,7 +12,7 @@
 namespace Diagnostics {
 enum Kind { Text, U8High, U8Low, U16, U8LowTenths, SumU16, U16Tenths, PelletLevel, ClockTime,
             OnOffHigh, OnOffLow, S16, S16Tenths,
-            Bit3, Bit4, RoomInputType };
+            Bit, FlagHigh, FlagLow, ChoiceHigh, ChoiceLow, FlameType, ScreenText };
 enum Id {
   MotherboardSerial, MotherboardName, MotherboardBootloader,
   MotherboardBootloaderVersion, MotherboardApplication,
@@ -31,9 +31,24 @@ enum Id {
   RemoteScreenTime, RemoteScreenTimeIdle, RemoteProbeOffset, RoomHysteresis,
   RemoteBattery, RemoteSignal, RemoteTemperature, StoveProbe, ServiceHours,
   HeatDemand, BrazierCleaning, Fan1Live, Fan2Live, DomoticContact,
-  RoomInput, PelletSensor, EasyTimerRaw,
+  RoomInput, PelletSensorOff, EasyTimer,
+  // v3.6.0: the rest of the remote.
+  ScreenLine1, ScreenLine2, ScreenSetpoint, ScreenStandbyOn, ScreenStandbyCrossed,
+  IgnitionIcon, EasyTimerActive, RelaxActive, AirKareActive, BrazierCleaningNow,
+  FumesHigh, BoardHot, CheckFuses, LeonardoFault, RoomTemperatureMissing,
+  CleaningShutdown, StandbyEntry, CycleTime, PelletAutonomy,
+  RemotePresent, AppPresent, WirelessProbe1, EmergencyPanel,
+  IgnitionPlug, ExtractorOutput, ScrewOutput, BoardTemperature, AirPressure,
+  MainsFrequency, PelletThermostat, FumesPressureSwitch,
+  ChronoMode, Language, TemperatureUnit, ClockFormat, StoveProbeOffset,
+  RoomSetpoint2, RoomSetpoint3,
+  Flame, PelletSensorFitted, AirKareSize, FanCount, RoomInput2, RoomInput3,
+  Ducting2, Ducting3, Antifreeze, AntifreezeSetpoint, ChronoSync,
+  LeonardoEnabled, RelaxPower, RelaxDuration, ServiceInterval,
+  BlackoutCount, AirKareHours,
   Count
 };
+// arg: bit number (Bit) or number of labels (Choice*).
 struct Field {
   const char *key;
   const char *name;
@@ -41,7 +56,25 @@ struct Field {
   uint8_t count;
   Kind kind;
   const char *unit;
+  uint8_t arg;
+  const char *const *labels;
+  constexpr Field(const char *k, const char *n, uint16_t r, uint8_t c, Kind d,
+                  const char *u, uint8_t a = 0, const char *const *l = nullptr)
+      : key(k), name(n), reg(r), count(c), kind(d), unit(u), arg(a), labels(l) {}
 };
+
+// Option lists in the order of the Edilkamin Service drop-down menus.
+static const char *const RoomInputs[] = {
+  "Aucune", "Sonde", "Thermostat", "Sonde ballon", "Thermostat ballon"};
+static const char *const RoomInputs3[] = {
+  "Aucune", "Sonde", "Thermostat", "Sonde ext\u00e9rieure", "Sonde ballon 2", "Sonde tampon 2"};
+static const char *const Languages[] = {
+  "Italien", "Fran\u00e7ais", "Espagnol", "Anglais", "Portugais",
+  "Danois", "N\u00e9erlandais", "Allemand", "Hongrois", "Polonais"};
+static const char *const AirKareSizes[] = {"Petit", "Grand", "Sans"};
+static const char *const Units[] = {"\u00b0C", "\u00b0F"};
+static const char *const ClockFormats[] = {"24 h", "12 h"};
+static const char *const ChronoModes[] = {"Temp\u00e9rature", "Puissance"};
 
 // componentsInfo starts at byte 0x14; each board record is 0x64 bytes.
 // char[16] fields: serial +0, name +0x10, boot name/version +0x20/+0x30,
@@ -132,45 +165,143 @@ static const Field fields[Count] = {
   {"service_hours", "Heures avant entretien", 0x02ed, 1, U16, "h"},
   // v3.5.0, read only. Checked against ten days of exploration dumps (Celia):
   // 0x02F2 = 0x03D0 while heating, 0x00C0 or 0x0040 otherwise.
-  {"heat_demand", "Demande de chaleur", 0x02f2, 1, Bit4, nullptr},
+  {"heat_demand", "Demande de chaleur", 0x02f2, 1, Bit, nullptr, 4},
   // Counts down from at most 25 min while burning, 0 otherwise.
   {"brazier_cleaning", "Temps avant nettoyage du brasier", 0x02fd, 1, U16, "s"},
   // Matches the V1..V5 percentages of the technical menu (25/20, 45/45...).
   {"fan1_live", "Ventilateur 1 en direct", 0x02c9, 1, U16, "%"},
   {"fan2_live", "Ventilateur 2 en direct", 0x02ca, 1, U16, "%"},
-  {"domotic_contact", "Contact domotique", 0x02c2, 1, Bit3, nullptr},
-  {"room_input", "Entr\u00e9e ambiante", 0x0549, 1, RoomInputType, nullptr},
-  {"pellet_sensor", "Capteur de pellets", 0x052e, 1, OnOffLow, nullptr},
-  // Layout not decoded yet: raw value, 0 when unused.
-  {"easy_timer_raw", "Easy Timer (brut)", 0x031b, 1, U16, nullptr}
+  {"domotic_contact", "Contact domotique", 0x02c2, 1, Bit, nullptr, 3},
+  {"room_input", "Entr\u00e9e ambiante", 0x0549, 1, ChoiceLow, nullptr, 3, RoomInputs},
+  // The stove stores "level sensor disabled", hence the wording.
+  {"pellet_sensor_off", "Capteur de pellets d\u00e9sactiv\u00e9", 0x052e, 1, FlagLow, nullptr},
+  // Minutes (tempoEasyCrono_min); 0 when unused.
+  {"easy_timer", "Easy Timer", 0x031b, 1, U16, "min"},
+  // v3.6.0, read only. Names, bytes and bits from the shared_data_t DWARF of
+  // Edilkamin Service 2.4.260529, checked against full dumps of a Celia
+  // (docs/registers.md). First what the remote displays right now: the stove
+  // composes the text itself, in the language of the remote.
+  {"screen_line1", "\u00c9cran ligne 1", 0x027e, 8, ScreenText, nullptr},
+  {"screen_line2", "\u00c9cran ligne 2", 0x0286, 8, ScreenText, nullptr},
+  {"screen_setpoint", "\u00c9cran consigne", 0x0295, 1, S16Tenths, "\u00b0C"},
+  {"screen_standby_on", "\u00c9cran standby allum\u00e9", 0x0293, 1, Bit, nullptr, 3},
+  {"screen_standby_crossed", "\u00c9cran standby barr\u00e9", 0x0293, 1, Bit, nullptr, 2},
+  {"ignition_icon", "Allumage en cours", 0x0272, 1, Bit, nullptr, 6},
+  // Machine flags (0x02F2, 0x02F4, 0x02F5) and timers.
+  {"easy_timer_active", "Easy Timer actif", 0x02f4, 1, Bit, nullptr, 8},
+  {"relax_active", "Relax actif", 0x02f4, 1, Bit, nullptr, 5},
+  {"airkare_active", "Airkare actif", 0x02f4, 1, Bit, nullptr, 6},
+  {"brazier_cleaning_now", "Nettoyage en cours", 0x02f4, 1, Bit, nullptr, 11},
+  {"fumes_high", "Fum\u00e9es trop chaudes", 0x02f4, 1, Bit, nullptr, 10},
+  {"board_hot", "Carte trop chaude", 0x02f4, 1, Bit, nullptr, 12},
+  {"check_fuses", "Fusibles \u00e0 contr\u00f4ler", 0x02f4, 1, Bit, nullptr, 13},
+  {"leonardo_fault", "D\u00e9faut Leonardo", 0x02f5, 1, Bit, nullptr, 3},
+  {"room_temperature_missing", "Temp\u00e9rature ambiante manquante", 0x02f5, 1, Bit, nullptr, 4},
+  {"cleaning_shutdown", "Extinction pour nettoyage", 0x02f2, 1, Bit, nullptr, 12},
+  {"standby_entry", "Temps d'entr\u00e9e en standby", 0x02fc, 1, U16, "s"},
+  {"cycle_time", "Dur\u00e9e du cycle", 0x02f6, 1, U16, "s"},
+  {"pellet_autonomy", "Autonomie pellets", 0x02ec, 1, U16, "s"},
+  // Devices the stove currently hears (0x02F7).
+  {"remote_present", "T\u00e9l\u00e9commande d\u00e9tect\u00e9e", 0x02f7, 1, Bit, nullptr, 0},
+  {"app_present", "Application d\u00e9tect\u00e9e", 0x02f7, 1, Bit, nullptr, 1},
+  {"wireless_probe1", "Sonde sans fil d\u00e9tect\u00e9e", 0x02f7, 1, Bit, nullptr, 3},
+  {"emergency_panel", "Panneau de secours d\u00e9tect\u00e9", 0x02f7, 1, Bit, nullptr, 6},
+  // Remote INFO page: outputs, inputs and board measurements.
+  {"ignition_plug", "Bougie d'allumage", 0x02cd, 1, Bit, nullptr, 1},
+  {"extractor_output", "Extracteur commande", 0x02c8, 1, U16Tenths, "%"},
+  {"screw_output", "Motor\u00e9ducteur commande", 0x02c5, 1, U16Tenths, "%"},
+  {"board_temperature", "Temp\u00e9rature carte", 0x02b7, 1, S16Tenths, "\u00b0C"},
+  {"air_pressure", "Pression d'air", 0x02d8, 1, S16, "Pa"},
+  {"mains_frequency", "Fr\u00e9quence secteur", 0x02dd, 1, U16Tenths, "Hz"},
+  // Raw contacts: open/closed convention not verified, so no alarm wording.
+  {"pellet_thermostat", "Contact thermostat pellets", 0x02c2, 1, Bit, nullptr, 0},
+  {"fumes_pressure_switch", "Contact pressostat fum\u00e9es", 0x02c2, 1, Bit, nullptr, 1},
+  // User menu.
+  {"chrono_mode", "Mode du chrono", 0x0522, 1, ChoiceHigh, nullptr, 2, ChronoModes},
+  {"language", "Langue", 0x0523, 1, ChoiceLow, nullptr, 10, Languages},
+  {"temperature_unit", "Unit\u00e9 de temp\u00e9rature", 0x0524, 1, ChoiceLow, nullptr, 2, Units},
+  {"clock_format", "Format de l'heure", 0x0531, 1, ChoiceLow, nullptr, 2, ClockFormats},
+  {"stove_probe_offset", "Correction sonde du po\u00eale", 0x0534, 1, S16Tenths, "\u00b0C"},
+  {"room_setpoint2", "Consigne zone 2", 0x0526, 1, S16Tenths, "\u00b0C"},
+  {"room_setpoint3", "Consigne zone 3", 0x0527, 1, S16Tenths, "\u00b0C"},
+  // Installer menu. Flame type is the low byte of the pellet quantity register.
+  {"flame_type", "Type de flamme", 0x0546, 1, FlameType, nullptr},
+  {"pellet_sensor_fitted", "Capteur de pellets install\u00e9", 0x0547, 1, FlagLow, nullptr},
+  {"airkare_size", "Taille Airkare", 0x0547, 1, ChoiceHigh, nullptr, 3, AirKareSizes},
+  {"fan_count", "Nombre de ventilateurs", 0x0548, 1, U8Low, nullptr},
+  {"room_input2", "Entr\u00e9e ambiante 2", 0x0549, 1, ChoiceHigh, nullptr, 5, RoomInputs},
+  {"room_input3", "Entr\u00e9e ambiante 3", 0x054a, 1, ChoiceLow, nullptr, 6, RoomInputs3},
+  {"ducting2", "Canalisation 2", 0x054b, 1, FlagLow, nullptr},
+  {"ducting3", "Canalisation 3", 0x054b, 1, FlagHigh, nullptr},
+  {"antifreeze", "Antigel", 0x054c, 1, FlagHigh, nullptr},
+  {"antifreeze_setpoint", "Consigne antigel", 0x054d, 1, S16Tenths, "\u00b0C"},
+  {"chrono_sync", "Synchro chrono des zones", 0x0552, 1, FlagHigh, nullptr},
+  // Technical menu and maintenance.
+  {"leonardo_enabled", "Leonardo activ\u00e9", 0x0578, 1, FlagLow, nullptr},
+  {"relax_power", "Puissance Relax", 0x05ef, 1, U8High, nullptr},
+  {"relax_duration", "Dur\u00e9e Relax", 0x05f0, 1, U16, "s"},
+  {"service_interval", "Intervalle d'entretien", 0x05ee, 1, U16, "h"},
+  {"blackout_count", "Coupures de courant", 0x063d, 1, U16, nullptr},
+  {"airkare_hours", "Heures Airkare", 0x063e, 1, U16, "h"}
 };
+
+// Every value except the board texts is read in blocks: one FC03 request per
+// block instead of one per value keeps the BLE window short. 16 registers is
+// the largest reply that fits BleFrame::MaxSize.
+struct Block {
+  uint16_t reg;
+  uint8_t count;
+};
+static const Block blocks[] = {
+  {0x0267, 12}, {0x027e, 16}, {0x0293, 5},                // remote and its screen
+  {0x02b2, 14}, {0x02c2, 12}, {0x02d8, 6},                // measurements, inputs, outputs
+  {0x02e4, 16}, {0x02f4, 11}, {0x0316, 6},                // machine state, clock
+  {0x0334, 7}, {0x0522, 16}, {0x0532, 7}, {0x0546, 13},   // counters, user, installer
+  {0x0578, 2}, {0x05ee, 3}, {0x061f, 1}, {0x063d, 2}      // technical, maintenance
+};
+static const unsigned BlockCount = sizeof(blocks) / sizeof(blocks[0]);
+
+inline bool covers(uint16_t reg, unsigned count, unsigned index) {
+  return index < Count && fields[index].reg >= reg &&
+         fields[index].reg + fields[index].count <= reg + count;
+}
+// Block holding a field, or -1 for a board text (read on its own).
+inline int blockOf(unsigned index) {
+  if (index >= Count || fields[index].kind == Text) return -1;
+  for (unsigned b = 0; b < BlockCount; ++b)
+    if (covers(blocks[b].reg, blocks[b].count, index)) return static_cast<int>(b);
+  return -1;
+}
 
 // Published as ON/OFF without being a writable setting.
 inline bool binary(unsigned index) {
-  return index == HeatDemand || index == DomoticContact || index == PelletSensor;
+  return index < Count && (fields[index].kind == Bit || fields[index].kind == FlagHigh ||
+                           fields[index].kind == FlagLow);
 }
 
-// Several fields can share one register: a pass reads it once and
-// decodeDiagnostics() publishes every field it holds.
+// A pass reads each block once, when it reaches the first field it holds.
 inline bool duplicateRead(unsigned index) {
-  for (unsigned i = 0; i < index && index < Count; ++i)
-    if (fields[i].reg == fields[index].reg && fields[i].count == fields[index].count) return true;
+  const int block = blockOf(index);
+  if (block < 0) return false;
+  for (unsigned i = 0; i < index; ++i)
+    if (blockOf(i) == block) return true;
   return false;
 }
 
 inline void request(uint8_t out[6], unsigned index) {
   memset(out, 0, 6);
   if (index >= Count) return;
-  const Field &f = fields[index];
+  const int block = blockOf(index);
+  const uint16_t reg = block < 0 ? fields[index].reg : blocks[block].reg;
   out[0] = 1;
   out[1] = 3;
-  out[2] = static_cast<uint8_t>(f.reg >> 8);
-  out[3] = static_cast<uint8_t>(f.reg);
+  out[2] = static_cast<uint8_t>(reg >> 8);
+  out[3] = static_cast<uint8_t>(reg);
   out[4] = 0;
-  out[5] = f.count;
+  out[5] = block < 0 ? fields[index].count : blocks[block].count;
 }
 
-// data is only the validated FC03 data payload (wire order, without header/CRC).
+// data is only the field's part of the validated FC03 payload (wire order).
 // Text reverses bytes within each register to restore the device char array.
 inline bool decode(unsigned index, const uint8_t *data, size_t size,
                    char *out, size_t outsize) {
@@ -221,21 +352,49 @@ inline bool decode(unsigned index, const uint8_t *data, size_t size,
     }
     return true;
   }
-  if (f.kind == OnOffHigh || f.kind == OnOffLow) {
-    const uint8_t flag = f.kind == OnOffHigh ? data[0] : data[1];
+  if (f.kind == ScreenText) {
+    // Fixed-width char array, not always terminated; "-" stands for an empty line.
+    if (size >= outsize) return false;
+    size_t length = 0;
+    for (size_t i = 0; i < size; ++i) {
+      const uint8_t c = data[i ^ 1u];
+      if (!c) break;
+      out[length++] = c < 0x20 || c > 0x7e ? '?' : static_cast<char>(c);
+    }
+    while (length && out[length - 1] == ' ') --length;
+    if (!length) out[length++] = '-';
+    out[length] = '\0';
+    return true;
+  }
+  if (f.kind == OnOffHigh || f.kind == OnOffLow || f.kind == FlagHigh || f.kind == FlagLow) {
+    const uint8_t flag = f.kind == OnOffHigh || f.kind == FlagHigh ? data[0] : data[1];
     if (flag > 1 || outsize < 4) return false;
     strcpy(out, flag ? "ON" : "OFF");
     return true;
   }
-  if (f.kind == Bit3 || f.kind == Bit4) {
+  if (f.kind == Bit) {
     if (outsize < 4) return false;
-    strcpy(out, data[1] & (f.kind == Bit3 ? 0x08 : 0x10) ? "ON" : "OFF");
+    const uint8_t byte = f.arg < 8 ? data[1] : data[0];
+    strcpy(out, byte >> (f.arg % 8) & 1 ? "ON" : "OFF");
     return true;
   }
-  if (f.kind == RoomInputType) {
-    static const char *const names[] = {"Aucune", "Sonde", "Thermostat"};
-    if (data[1] > 2 || strlen(names[data[1]]) >= outsize) return false;
-    strcpy(out, names[data[1]]);
+  if (f.kind == ChoiceHigh || f.kind == ChoiceLow) {
+    const uint8_t choice = f.kind == ChoiceHigh ? data[0] : data[1];
+    if (choice >= f.arg || strlen(f.labels[choice]) >= outsize) return false;
+    strcpy(out, f.labels[choice]);
+    return true;
+  }
+  if (f.kind == FlameType) {
+    const int level = static_cast<int8_t>(data[1]);
+    const char *name = level == -15 ? "Eco" : level == 0 ? "Standard" : level == 15 ? "Plus" :
+                       level == 30 ? "Plus 1" : level == 40 ? "Plus 2" :
+                       level == 50 ? "Plus 3" : level == 60 ? "Plus 4" : nullptr;
+    const int written = name ? snprintf(out, outsize, "%s", name)
+                             : snprintf(out, outsize, "%d %%", level);
+    if (written < 0 || static_cast<size_t>(written) >= outsize) {
+      out[0] = '\0';
+      return false;
+    }
     return true;
   }
   if (f.kind == S16 || f.kind == S16Tenths) {
@@ -270,5 +429,11 @@ inline bool decode(unsigned index, const uint8_t *data, size_t size,
     return false;
   }
   return true;
+}
+// Same, from the payload of an FC03 reply that starts at reg.
+inline bool decodeReply(unsigned index, uint16_t reg, const uint8_t *data, size_t size,
+                        char *out, size_t outsize) {
+  if (!data || !covers(reg, size / 2, index)) return false;
+  return decode(index, data + (fields[index].reg - reg) * 2, fields[index].count * 2u, out, outsize);
 }
 } // namespace Diagnostics

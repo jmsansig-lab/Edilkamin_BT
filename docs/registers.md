@@ -254,8 +254,50 @@ vérifié avec l'horloge : jour bas / mois haut).
 | `0x02C9` / `0x02CA` | ventilateurs 1 / 2 en direct, % : mêmes valeurs que les V1 à V5 du menu technique | 🟡 |
 | `0x02C2` bit 3 | contact domotique | 🟡 |
 | `0x0549` (octet bas) | entrée ambiante : 1 = sonde sur la Celia | 🟡 |
-| `0x052E` | capteur de pellets ON/OFF | 🟡 |
-| `0x031B` | Easy Timer, valeur brute, codage à décoder | ❔ |
+| `0x052E` (octet bas) | capteur de pellets **désactivé** (l'appli stocke l'inverse du menu) | 🟡 |
+| `0x031B` | Easy Timer, minutes (`tempoEasyCrono_min`), 0 si inutilisé | 🟡 |
+
+### Ajouts de la v3.6.0 (lecture seule)
+
+Noms, octets et bits tirés de la structure `shared_data_t` de l'appli Edilkamin Service 2.4.260529, puis
+comparés aux relevés complets d'une Celia. 🟡 = valeur plausible, pas encore comparée à l'écran.
+
+| Registre | Contenu | Statut |
+|---|---|---|
+| `0x027E` / `0x0286` | texte affiché par la télécommande, 2 lignes de 16 caractères (`EXTINCTION`) | ✅ |
+| `0x0295` | consigne affichée, °C ×10 | ✅ |
+| `0x0272` bit 6, `0x0293` bits 2 et 3 | icônes allumage, standby barré, standby allumé | 🟡 |
+| `0x02F4` | bits : 5 Relax, 6 Airkare, 8 Easy Timer, 10 fumées chaudes, 11 nettoyage, 12 carte chaude, 13 fusibles | 🟡 |
+| `0x02F5` | bits : 3 défaut Leonardo, 4 température ambiante manquante | 🟡 |
+| `0x02F2` bit 12 | extinction pour nettoyage | 🟡 |
+| `0x02F6` / `0x02FC` / `0x02EC` | durée du cycle, entrée en standby, autonomie pellets (s) | 🟡 |
+| `0x02F7` | bits : 0 télécommande, 1 appli, 2 PC, 3 à 5 sondes sans fil, 6 panneau de secours | 🟡 |
+| `0x02CD` bit 1 | bougie d'allumage | 🟡 |
+| `0x02C5` / `0x02C8` | commande du motoréducteur / de l'extracteur, % ×10 | 🟡 |
+| `0x02B7`, `0x02D8`, `0x02DD` | température carte °C ×10, pression d'air Pa, fréquence secteur Hz ×10 | 🟡 |
+| `0x02C2` bits 0 et 1 | contacts thermostat pellets et pressostat fumées, sens non vérifié | ❔ |
+| `0x0522` (octet haut) | mode du chrono : 0 température ; 1 puissance (déduit) | 🟡 |
+| `0x0523` (octet bas) | langue : IT, FR, ES, EN, PT, DA, NL, DE, HU, PL (0 à 9) | ✅ FR |
+| `0x0524` (octet bas), `0x0531` (octet bas) | 0 = °C, 1 = °F ; 0 = 24 h, 1 = 12 h | 🟡 |
+| `0x0534` | correction de la sonde du poêle, °C ×10 | 🟡 |
+| `0x0526` / `0x0527` | consignes des zones 2 et 3 | 🟡 |
+| `0x0546` (octet bas) | type de flamme, % signé : −15 Eco, 0 Standard, 15 Plus, 30 / 40 / 50 / 60 Plus 1 à 4 | 🟡 |
+| `0x0547` | octet bas : capteur de pellets installé ; octet haut : Airkare 0 petit, 1 grand, 2 sans | 🟡 |
+| `0x0548` (octet bas) | nombre de ventilateurs | ✅ |
+| `0x0549` (octet haut), `0x054A` (octet bas) | entrées ambiantes 2 et 3 | 🟡 |
+| `0x054B` | octets bas / haut : canalisations 2 / 3 | 🟡 |
+| `0x054C` (octet haut), `0x054D` | antigel et sa consigne | 🟡 |
+| `0x0552` (octet haut) | synchronisation du chrono des zones | 🟡 |
+| `0x0578` (octet bas) | Leonardo activé | 🟡 |
+| `0x05EE`, `0x05EF` (octet haut), `0x05F0` | intervalle d'entretien (h), puissance et durée Relax | 🟡 |
+| `0x063D` / `0x063E` | coupures de courant, heures Airkare | 🟡 |
+
+**Lectures groupées** : hors textes des cartes, tout est lu par blocs de 16 registres au plus
+(`Diagnostics::blocks`, 17 lectures). Une lecture sans réponse garde les dernières valeurs 15 min au plus ;
+un refus du poêle les masque tout de suite.
+
+Volontairement non publiés : `0x06C8`–`0x06E7` (nom et mot de passe Wi-Fi), adresses MAC (`0x02A4`–`0x02A9`).
+Bits de commande `0x031C` et `0x0322` : jamais écrits en dehors des commandes déjà prévues.
 
 `0x04F8`–`0x0521` (« semaine B ») est nommé programme de **puissance** (mode manuel) dans l'appli Service.
 

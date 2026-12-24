@@ -151,6 +151,8 @@ unsigned long diagnosticUpdated[Diagnostics::Count] = {};
 // so that new live values do not lengthen the BLE window.
 unsigned long diagnosticTextRead[Diagnostics::Count] = {};
 const unsigned long diagnosticTextInterval = 60UL * 60 * 1000;
+// Refreshed about every 6 min: long enough to survive one missed block.
+const unsigned long diagnosticMaxAge = 15UL * 60 * 1000;
 unsigned diagnosticNext = 0;
 int currentDiagnostic = -1;
 unsigned long diagnosticLastRefresh = 0;
@@ -467,10 +469,9 @@ void decodeDiagnostics(const byte *frame) {
   const uint16_t reg = StoveProtocol::word(lastBtCommand + 2);
   const uint16_t count = StoveProtocol::word(lastBtCommand + 4);
   for (unsigned i = 0; i < Diagnostics::Count; ++i) {
-    const auto &field = Diagnostics::fields[i];
-    if (field.reg != reg || field.count != count) continue;
+    if (!Diagnostics::covers(reg, count, i)) continue;
     char value[24];
-    if (Diagnostics::decode(i, frame + 3, frame[2], value, sizeof(value)))
+    if (Diagnostics::decodeReply(i, reg, frame + 3, frame[2], value, sizeof(value)))
       publishDiagnostic(i, value);
     else
       invalidateDiagnostic(i);
@@ -492,16 +493,17 @@ void decodeDiagnostics(const byte *frame) {
         chronoBlock == static_cast<int>(Chrono::Blocks) - 1 && chronoImage.complete())
       publishChrono();
   }
-  if (reg == AlarmLog::HeaderRegister && count == 1 && frame[2] == 2) {
+  if (Diagnostics::covers(reg, count, Diagnostics::LoggedAlarmCount) && frame[2] == 2 * count) {
+    const byte *header = frame + 3 + (AlarmLog::HeaderRegister - reg) * 2;
     uint8_t slot;
-    alarmLogCount = frame[4];
-    if (AlarmLog::newestSlot(frame[3], frame[4], slot)) {
-      alarmLogIndex = frame[3];
+    alarmLogCount = header[1];
+    if (AlarmLog::newestSlot(header[0], header[1], slot)) {
+      alarmLogIndex = header[0];
       if (alarmLogIndex != alarmLogReadIndex) alarmLogPending = true;
     }
   }
-  if (reg == 0x02e5 && count == 1) {
-    operatingState = frame[3];
+  if (Diagnostics::covers(reg, count, Diagnostics::OperatingState) && frame[2] == 2 * count) {
+    operatingState = frame[3 + (0x02e5 - reg) * 2];
     operatingStateKnown = true;
     operatingStateUpdated = millis();
     publishAlarmAvailability();
@@ -836,9 +838,11 @@ void handleBtFailure() {
   if (lastBtCommand[1] == 3) {
     const uint16_t reg = StoveProtocol::word(lastBtCommand + 2);
     const uint16_t count = StoveProtocol::word(lastBtCommand + 4);
-    for (unsigned i = 0; i < Diagnostics::Count; ++i)
-      if (Diagnostics::fields[i].reg == reg && Diagnostics::fields[i].count == count)
-        invalidateDiagnostic(i);
+    // A block holds many values: a missed reply keeps them until
+    // diagnosticMaxAge, only a refusal by the stove hides them at once.
+    if (lastModbusException >= 0)
+      for (unsigned i = 0; i < Diagnostics::Count; ++i)
+        if (Diagnostics::covers(reg, count, i)) invalidateDiagnostic(i);
   }
   const int block = TechMenu::blockOf(lastBtCommand);
   if (block >= 0)
@@ -855,7 +859,9 @@ void handleBtFailure() {
     chronoNext = 0;
   }
   currentDiagnostic = -1;
-  if (lastBtCommand[1] == 3 && StoveProtocol::word(lastBtCommand + 2) == 0x02e5) {
+  if (lastBtCommand[1] == 3 &&
+      Diagnostics::covers(StoveProtocol::word(lastBtCommand + 2),
+                          StoveProtocol::word(lastBtCommand + 4), Diagnostics::OperatingState)) {
     operatingStateKnown = false;
     publishAlarmAvailability();
   }
@@ -1002,7 +1008,10 @@ bool writeBtData() {
     // The app negotiates a larger MTU for complete characteristic values.
     // Never turn an unsupported long notification into a disconnect loop.
     if (BleFrame::expectedResponseSize(lastBtCommand) + 3 > bleMtu) {
-      invalidateDiagnostic(id);
+      for (unsigned i = 0; i < Diagnostics::Count; ++i)
+        if (i == id || (Diagnostics::blockOf(id) >= 0 &&
+                        Diagnostics::blockOf(i) == Diagnostics::blockOf(id)))
+          invalidateDiagnostic(i);
       continue;
     }
     currentDiagnostic = static_cast<int>(id);
@@ -2195,7 +2204,7 @@ void loop() {
     if (sensorValid[i] && currentMillis - sensorUpdated[i] >= sensorMaxAge)
       invalidateSensor(static_cast<SensorDiscovery::Id>(i));
   for (unsigned i = 0; i < Diagnostics::Count; ++i)
-    if (diagnosticValid[i] && currentMillis - diagnosticUpdated[i] >= sensorMaxAge)
+    if (diagnosticValid[i] && currentMillis - diagnosticUpdated[i] >= diagnosticMaxAge)
       invalidateDiagnostic(i);
   for (unsigned i = 0; i < TechMenu::Count; ++i)
     if (techValid[i] && currentMillis - techUpdated[i] >= sensorMaxAge)

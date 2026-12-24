@@ -135,6 +135,19 @@ static bool reply(std::initializer_list<byte> frame, bool corrupt = false) {
 static std::string state(const char *suffix) {
   return mqttClient.states[std::string("edilkamin/322707E4/") + suffix];
 }
+// Reply to the counters block 0x0334..0x033A, alarm header last.
+bool replyBlock(std::vector<byte> frame) {
+  byte buffer[BleFrame::MaxSize] = {};
+  memcpy(buffer + 20, frame.data(), frame.size());
+  const auto crc = Modbus::crc16(buffer + 20, frame.size());
+  buffer[20 + frame.size()] = crc & 0xff;
+  buffer[21 + frame.size()] = crc >> 8;
+  return processBtResponseData(buffer, ((frame.size() + 22) / 16 + 1) * 16);
+}
+bool replyCounters(byte index, byte count) {
+  return replyBlock({1, 3, 14, 6, 0x72, 2, 0x9a, 2, 0x67, 4, 0x0d, 1, 0xa1, 1, 0x28, index, count});
+}
+
 int main() {
   reset();
   for (auto topic : {"hvac_mode/set", "automatic_mode/set", "relax/set",
@@ -340,8 +353,8 @@ int main() {
   // Alarm log: header 0x033A (index 81, 80 entries) -> newest slot 80.
   reset();
   diagnosticNext = Diagnostics::LoggedAlarmCount; // same register as AlarmLogIndex
-  assert(writeBtData()); sent({1,3,3,0x3a,0,1});
-  assert(reply({1,3,2,81,80}));
+  assert(writeBtData()); sent({1,3,3,0x34,0,7});
+  assert(replyCounters(81,80));
   assert(alarmLogPending && alarmLogIndex == 81 && alarmLogCount == 80);
   diagnosticNext = Diagnostics::Count;
   assert(writeQueueHasElements());
@@ -381,12 +394,12 @@ int main() {
   }
   // Same header again: nothing new to read.
   diagnosticNext = Diagnostics::LoggedAlarmCount; // same register as AlarmLogIndex
-  assert(writeBtData()); assert(reply({1,3,2,81,80}));
+  assert(writeBtData()); assert(replyCounters(81,80));
   diagnosticNext = Diagnostics::Count;
   assert(!alarmLogPending && !writeBtData());
   // A new alarm advances the ring index; a failed read is retried later.
   diagnosticNext = Diagnostics::LoggedAlarmCount; // same register as AlarmLogIndex
-  assert(writeBtData()); assert(reply({1,3,2,82,81}));
+  assert(writeBtData()); assert(replyCounters(82,81));
   diagnosticNext = Diagnostics::Count;
   assert(writeBtData()); sent({1,3,4,0x80,0,4});
   handleBtFailure();
@@ -410,6 +423,45 @@ int main() {
   fakeMillis += diagnosticTextInterval;
   diagnosticNext = Diagnostics::MotherboardName;
   assert(writeBtData()); sent({1, 3, 0, 0x12, 0, 8});
+
+  // v3.6.0: one block read publishes all its values. A missed reply keeps
+  // them (bounded by diagnosticMaxAge), a refusal hides them.
+  reset();
+  diagnosticNext = Diagnostics::MotherboardHardwareRevision; // first field of 0x02F4..0x02FE
+  {
+    const unsigned first = diagnosticNext;
+    assert(writeBtData()); sent({1, 3, 2, 0xf4, 0, 11});
+    assert(replyBlock({1, 3, 22, 1, 0x20, 0, 0x10, 0, 90, 0, 0x41, 0, 0, 0, 0, 0, 0, 0, 0, 0, 25, 0, 0, 0, 0}));
+    assert(state("easy_timer_active/state") == "ON" && state("relax_active/state") == "ON");
+    assert(state("airkare_active/state") == "OFF" && state("room_temperature_missing/state") == "ON");
+    assert(state("remote_present/state") == "ON" && state("app_present/state") == "OFF");
+    assert(state("standby_entry/state") == "25" && state("cycle_time/state") == "90");
+    diagnosticNext = first;
+    assert(writeBtData());
+    handleBtFailure();
+    assert(diagnosticValid[Diagnostics::RelaxActive]);
+    diagnosticNext = first;
+    assert(writeBtData()); assert(reply({1, 0x83, 2}));
+    assert(!diagnosticValid[Diagnostics::RelaxActive] && !diagnosticValid[Diagnostics::RemotePresent]);
+  }
+  // Reading the machine block keeps the alarm-reset gate up to date.
+  assert(!operatingStateKnown);
+  diagnosticNext = Diagnostics::OperationalPhase;
+  assert(writeBtData()); sent({1, 3, 2, 0xe4, 0, 16});
+  {
+    std::vector<byte> frame = {1, 3, 32, 0, 4, 7, 0};
+    frame.resize(35, 0);
+    assert(replyBlock(frame));
+  }
+  assert(operatingStateKnown && operatingState == 7);
+  // A whole refresh: 14 board texts, the blocks, technical menu and chrono.
+  reset();
+  refreshDiagnostics();
+  {
+    unsigned requests = 0;
+    while (writeBtData()) ++requests;
+    assert(requests == 14 + Diagnostics::BlockCount + TechMenu::Blocks + Chrono::Blocks);
+  }
 
   reset();
   mqtt("alarm_reset/set", "invalid"); assert(!alarmReset.busy());

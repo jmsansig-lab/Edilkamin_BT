@@ -48,10 +48,12 @@ inline void build(JsonDocument &config, unsigned id) {
       // Counts down to the next service, so never "total_increasing".
       config["device_class"] = "duration";
       config["state_class"] = "measurement";
+    } else if (id == Diagnostics::ServiceInterval) {
+      config["device_class"] = "duration";
     } else if (!strcmp(f.unit, "h")) {
       config["device_class"] = "duration";
       config["state_class"] = "total_increasing";
-    } else if (!strcmp(f.unit, "s")) {
+    } else if (!strcmp(f.unit, "s") || !strcmp(f.unit, "min")) {
       config["device_class"] = "duration";
       config["state_class"] = "measurement";
     } else {
@@ -60,6 +62,8 @@ inline void build(JsonDocument &config, unsigned id) {
       config["state_class"] = "measurement";
       if (!strcmp(f.unit, "\u00b0C")) config["device_class"] = "temperature";
       else if (!strcmp(f.unit, "rpm") || !strcmp(f.unit, "%")) config["icon"] = "mdi:fan";
+      else if (!strcmp(f.unit, "Pa")) config["device_class"] = "pressure";
+      else if (!strcmp(f.unit, "Hz")) config["device_class"] = "frequency";
       else if (!strcmp(f.unit, "V")) config["device_class"] = "voltage";
       else if (!strcmp(f.unit, "dBm")) config["device_class"] = "signal_strength";
       else config["icon"] = "mdi:gauge";
