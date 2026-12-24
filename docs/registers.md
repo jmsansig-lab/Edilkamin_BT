@@ -26,9 +26,9 @@ Légende / legend : ✅ confirmé (recoupé avec la télécommande, l'app ou le 
 | `0x02BB` | Température fumées mesurée (dixièmes de °C) | ✅ |
 | `0x02BC` | Température fumées visée (dixièmes) : P1 150,0 · P2 172,5 · P3 195,0 · P5 240,0 ; 0 à l'arrêt | ✅ |
 | `0x02C6` / `0x02C7` | Extracteur : vitesse visée / mesurée (tr/min) : P1 ~1 450 · P2 ~1 780 · P3 ~1 970 · allumage ~2 090 · extinction 1 000 | ✅ |
-| `0x02B2` / `0x02B7` | Températures internes (dixièmes) : ~30 °C / ~50 °C en chauffe, retour vers l'ambiante à l'arrêt | 🟡 |
+| `0x02B2` / `0x02B7` | Sonde ambiante NTC 1 du poêle / carte électronique (dixièmes) : ~30 °C / ~50 °C en chauffe, retour vers l'ambiante à l'arrêt | 🟡 |
 | `0x02F4` | Bit `0x0040` = AirKare actif | ✅ |
-| `0x02AA` | 0x3000 à l'arrêt, 0x2000 en chauffe | 🟡 |
+| `0x02AA` | Panneau de secours ; bits 12-13 = état Wi-Fi (et non l'état de chauffe) | 🟡 |
 | `0x02E4` | Phase (octet bas) / sous-phase (octet haut) | ✅ |
 | `0x02E5` | Détail (octet bas) / état (octet haut) | ✅ |
 | `0x02E6` | Sous-état / alarme brute | ✅ |
@@ -69,7 +69,7 @@ Exemple : `52FD 6A02 0015 00FF` → code 21 (coupure de courant) le 2026-05-11 2
 | `0x0546` (octet haut) | Q.té granulé (menu 1111), % signé : BAS -15 · MOYEN 0 · HAUT +15 (probable) | ✅ |
 | `0x0548` (octet bas) | Configuration ventilateurs (voir README d'origine) | ✅ |
 | `0x052A` | Ventilateurs 3 / 2 (octet haut / bas) : 0 = arrêt (canalisation coupée), 1–5 = 20–100 %, 6 = auto | ✅ |
-| `0x0579` ou `0x052F` | Hystérésis ambiante (dixièmes, 10 = 1,0 °C) — test 1,0 → 1,1 à faire | ❔ |
+| `0x0579` | Hystérésis ambiante (dixièmes, 10 = 1,0 °C), nommée ainsi dans l'appli Service | ✅ |
 
 ## Menu technique (lecture seule)
 
@@ -215,11 +215,13 @@ l'octet bas du premier registre). Exemple : `0x04CE = 0xA555` → T2 de 03:00 à
   5 registres `0x0316`–`0x031A`, le dernier = `0x0100` (« heure configurée »). Sans ce 5e registre,
   le poêle acquitte mais garde son heure (testé en 4 × FC06 et en FC16 de 4 registres).
   Synchro web : l'appli écrit `0x0538` = 0/1 (non testé).
-- `0x02CE` : 8 → 0 quand « SYNCHRO WEB » passe sur OFF — observé deux fois (28/11 et 23/12/2026) ✅.
+- `0x02CE` : 8 → 0 quand « SYNCHRO WEB » passe sur OFF — observé deux fois (28/11 et 23/12/2026),
+  mais l'appli Service nomme ce registre « LED » : simple corrélation. Le réglage est `0x0538`.
 
 ## Température ambiante et télécommande (relevé dans Edilkamin Service 2.4.260529, non testé en écriture)
 
-Noms issus des informations de débogage de l'appli (registre = décalage en octets / 2).
+Noms issus des informations de débogage de l'appli (registre = décalage en octets / 2 ; décalage pair = octet BAS, impair = octet HAUT,
+vérifié avec l'horloge : jour bas / mois haut).
 
 | Registre | Contenu | Remarque |
 |---|---|---|
@@ -229,8 +231,17 @@ Noms issus des informations de débogage de l'appli (registre = décalage en oct
 | `0x028E` | intervalle d'envoi radio de la température, min | |
 | `0x02E9`–`0x02EB` | températures ambiantes 1 à 3 retenues, °C ×10 | |
 | `0x02F7` | dispositifs présents (télécommande, appli, PC, sondes sans fil 1 à 3…) | |
-| `0x0549` (octet haut) | entrée ambiante 1 : 0 aucune, 1 sonde, 2 thermostat | paramètre installateur ; ordre d'après la liste de l'appli |
-| `0x052B` (octet bas) | passage automatique à l'heure d'été | |
-| `0x0538` | heure depuis le web | |
+| `0x0549` (octet bas) | entrée ambiante 1 : 0 aucune, 1 sonde, 2 thermostat | paramètre installateur ; ordre d'après la liste de l'appli |
+| `0x052B` (octet haut) | passage automatique à l'heure d'été | |
+| `0x0538` (octet bas) | heure depuis le web | |
 | `0x0579` | hystérésis ambiante, °C ×10 | paramètre CAT, lecture seule |
 | `0x06EA`–`0x06F0` | sonde sans fil 1 : intervalle, compteur, température °C ×10, CO2 ppm, humidité, batterie, flags | sondes 2 et 3 à `0x06FF` et `0x0714` |
+| `0x0297` | puissance du signal de la télécommande | |
+| `0x02C2` | entrées : bit 3 contact domotique, bit 8 thermostat ambiant 1, bit 7 capteur pellets | état du contact |
+| `0x02EC` / `0x02ED` | autonomie pellets (s) / heures avant entretien | |
+| `0x02F2` bit 4 | demande de chaleur ambiante | |
+| `0x02FD` | temps avant nettoyage du brasier (s) | |
+| `0x0537` | correction de la sonde de la télécommande, °C ×10 | |
+| `0x0557` (octet haut) | puissance maximale en automatique | paramètre installateur |
+
+`0x04F8`–`0x0521` (« semaine B ») est nommé programme de **puissance** (mode manuel) dans l'appli Service.
